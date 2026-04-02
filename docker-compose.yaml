@@ -1,0 +1,21 @@
+
+services:
+  piston:
+    image: ghcr.io/engineer-man/piston
+    container_name: piston
+    restart: always
+    ports:
+      - "2000:2000"
+    volumes:
+      - piston-data:/piston
+      - ./piston/packages:/piston/packages
+    tmpfs:
+      - /tmp:exec
+      - /piston/jobs:exec
+    privileged: true
+    environment:
+      - PISTON_LOG_LEVEL=INFO
+
+volumes:
+  piston-data:
+    driver: local

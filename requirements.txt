@@ -1,0 +1,15 @@
+# This is an Expo (React Native) app, not a Python backend.
+# `pip install -r requirements.txt` will intentionally install nothing.
+#
+# Runtime requirements:
+# - Node.js (LTS recommended)
+# - npm (or yarn/pnpm)
+#
+# Install JS deps:
+#   npm install
+#
+# Run:
+#   npm run start
+#   npm run android
+#   npm run ios
+#   npm run web

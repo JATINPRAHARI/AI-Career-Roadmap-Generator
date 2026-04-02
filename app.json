@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "AI Career Roadmap Generator",
+    "slug": "ai-career-roadmap-generator",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "icon": "./assets/app-logo.png",
+    "splash": {
+      "image": "./assets/app-logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#050A14"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/app-logo.png",
+        "backgroundColor": "#050A14"
+      }
+    },
+    "web": {
+      "favicon": "./assets/app-logo.png"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ]
+  }
+}
