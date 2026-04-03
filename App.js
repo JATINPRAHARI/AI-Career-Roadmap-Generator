@@ -899,6 +899,7 @@ export default function App() {
   const testTimerBaseRef = useRef(0);
   const testTimerStartRef = useRef(null);
   const [testDifficulty, setTestDifficulty] = useState("Medium"); // Easy | Medium | Hard
+  const [testPhase, setTestPhase] = useState("setup"); // setup | in_progress | finished
   const [testMcqAnswers, setTestMcqAnswers] = useState({});
   const [testReveal, setTestReveal] = useState(false);
 
@@ -972,6 +973,9 @@ export default function App() {
     const picked = testMcqAnswers?.[item.id];
     return sum + (picked != null && picked === item.correctIndex ? 1 : 0);
   }, 0);
+  const testTotalCount = Math.max(1, testSeries.length);
+  const testPercent = Math.round((testCorrectCount / testTotalCount) * 100);
+  const testIsComplete = testSeries.length > 0 && testAnsweredCount >= testSeries.length;
   const milestoneProgressData = getMilestoneProgress(currentRoadmap);
   const nextTask = getNextTask(currentRoadmap);
   const careerPathSteps = getCareerPathSteps(currentRoadmap);
@@ -1039,6 +1043,14 @@ export default function App() {
       subtitle: "Quick tips + export your data to your PC.",
     },
   };
+
+  useEffect(() => {
+    if (activeNav !== "testSeries") return;
+    if (testPhase !== "in_progress") return;
+    if (!testIsComplete) return;
+    finalizeTestTimer();
+    setTestPhase("finished");
+  }, [activeNav, testIsComplete, testPhase]);
   const activeMeta = pageMeta[activeNav] || pageMeta.dashboard;
   const targetRoleChoice = TARGET_ROLES.includes(profile.targetRole) ? profile.targetRole : "Other";
   const compilerFileName = COMPILER_FILE_BY_LANGUAGE[compilerLanguage] || "main.txt";
@@ -1274,19 +1286,44 @@ export default function App() {
     setTestTimerState("stopped");
   }
 
-  useEffect(() => {
-    // Changing difficulty should reset the current attempt.
+  function finalizeTestTimer() {
+    if (testTimerState === "running") {
+      const start = testTimerStartRef.current || Date.now();
+      testTimerBaseRef.current = testTimerBaseRef.current + (Date.now() - start);
+    }
+    testTimerStartRef.current = null;
+    setTestTimerMs(testTimerBaseRef.current);
+    setTestTimerState("stopped");
+  }
+
+  function resetTestAttempt(nextPhase = "setup") {
     setTestMcqAnswers({});
     setTestReveal(false);
     stopTestTimer();
+    setTestPhase(nextPhase);
+  }
+
+  function startTestAttempt() {
+    setTestMcqAnswers({});
+    setTestReveal(false);
+
+    testTimerBaseRef.current = 0;
+    testTimerStartRef.current = Date.now();
+    setTestTimerMs(0);
+    setTestTimerState("running");
+
+    setTestPhase("in_progress");
+  }
+
+  useEffect(() => {
+    // Changing difficulty should reset the current attempt.
+    resetTestAttempt("setup");
   }, [testDifficulty]);
 
   async function refreshTestSeries() {
     const jitter = Math.floor(Math.random() * 1000000);
     await persistTestSeed(Date.now() + jitter);
-    stopTestTimer();
-    setTestMcqAnswers({});
-    setTestReveal(false);
+    resetTestAttempt("setup");
   }
 
   function refreshDailyQuestion() {
@@ -2579,110 +2616,150 @@ export default function App() {
 
             {activeNav === "testSeries" && (
               <View style={styles.panelCard}>
-                <Text style={styles.panelTitle}>Checkpoint Questions</Text>
+                <Text style={styles.panelTitle}>Test Series</Text>
 
-                <View style={styles.testMetaRow}>
-                  <View style={styles.testMetaPill}>
-                    <Text style={styles.testMetaText}>Difficulty: {testDifficulty}</Text>
-                  </View>
-                  <View style={styles.testMetaPill}>
-                    <Text style={styles.testMetaText}>
-                      Score: {testCorrectCount}/{Math.max(1, testSeries.length)}
-                    </Text>
-                  </View>
-                  <View style={styles.testMetaPill}>
-                    <Text style={styles.testMetaText}>Answered: {testAnsweredCount}</Text>
-                  </View>
-                </View>
-
-                <View style={styles.buttonRow}>
-                  {["Easy", "Medium", "Hard"].map((level) => (
-                    <Pressable
-                      key={level}
-                      onPress={() => setTestDifficulty(level)}
-                      style={[styles.compilerToolPill, testDifficulty === level && styles.compilerToolPillActive]}
-                    >
-                      <Text
-                        style={[
-                          styles.compilerToolPillText,
-                          testDifficulty === level && styles.compilerToolPillTextActive,
-                        ]}
-                      >
-                        {level}
-                      </Text>
-                    </Pressable>
-                  ))}
-                  <Pressable
-                    onPress={() => setTestReveal((prev) => !prev)}
-                    style={[styles.compilerToolPill, testReveal && styles.compilerToolPillActiveAlt]}
-                  >
-                    <Text style={[styles.compilerToolPillText, testReveal && styles.compilerToolPillTextActive]}>
-                      {testReveal ? "Hide Answers" : "Show Answers"}
-                    </Text>
-                  </Pressable>
-                </View>
-
-                <View style={styles.testTimerCard}>
-                  <View style={styles.sectionRow}>
-                    <Text style={styles.testTimerTitle}>Timer</Text>
-                    <View style={styles.testTimerStatePill}>
-                      <Text style={styles.testTimerStateText}>
-                        {testTimerState === "running" ? "Running" : testTimerState === "paused" ? "Paused" : "Stopped"}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.testTimerValue}>{formatTimer(testTimerMs)}</Text>
-                  <View style={styles.buttonRow}>
-                    <ActionButton
-                      title={testTimerState === "running" ? "Pause" : "Start"}
-                      primary
-                      onPress={testTimerState === "running" ? pauseTestTimer : startTestTimer}
-                    />
-                    <ActionButton title="Stop" danger onPress={stopTestTimer} />
-                  </View>
-                </View>
-                <View style={styles.buttonRow}>
-                  <ActionButton title="New Test Set" primary onPress={refreshTestSeries} />
-                </View>
-                {testSeries.map((item, index) => (
-                  <View key={`${item.title}-${index}`} style={styles.testCard}>
-                    <Text style={styles.kicker}>Test {item.index || index + 1}</Text>
-                    <Text style={styles.milestoneTitle}>{item.title}</Text>
-                    {!!item.topic && <Text style={styles.testTopic}>{String(item.topic)}</Text>}
-                    <Text style={styles.questionPrompt}>{item.question}</Text>
-                    <View style={styles.mcqList}>
-                      {(item.options || []).map((opt, optIndex) => {
-                        const picked = testMcqAnswers?.[item.id];
-                        const selected = picked === optIndex;
-                        const correct = testReveal && optIndex === item.correctIndex;
-                        const wrong = testReveal && selected && picked !== item.correctIndex;
-                        return (
-                          <Pressable
-                            key={`${item.id}-opt-${optIndex}`}
-                            onPress={() => setTestMcqAnswers((prev) => ({ ...(prev || {}), [item.id]: optIndex }))}
+                {testPhase === "setup" ? (
+                  <>
+                    <Text style={styles.muted}>Pick a difficulty level, then press Start to begin the test.</Text>
+                    <View style={styles.buttonRow}>
+                      {["Easy", "Medium", "Hard"].map((level) => (
+                        <Pressable
+                          key={level}
+                          onPress={() => setTestDifficulty(level)}
+                          style={[styles.compilerToolPill, testDifficulty === level && styles.compilerToolPillActive]}
+                        >
+                          <Text
                             style={[
-                              styles.mcqOption,
-                              selected && styles.mcqOptionSelected,
-                              correct && styles.mcqOptionCorrect,
-                              wrong && styles.mcqOptionWrong,
+                              styles.compilerToolPillText,
+                              testDifficulty === level && styles.compilerToolPillTextActive,
                             ]}
                           >
-                            <Text style={styles.mcqOptionKey}>
-                              {String.fromCharCode(65 + optIndex)}
-                            </Text>
-                            <Text style={styles.mcqOptionText}>{String(opt)}</Text>
-                          </Pressable>
-                        );
-                      })}
+                            {level}
+                          </Text>
+                        </Pressable>
+                      ))}
                     </View>
-                    {testReveal && (
-                      <View style={styles.deliverableBox}>
-                        <Text style={styles.deliverableLabel}>Explanation</Text>
-                        <Text style={styles.muted}>{item.explanation || "Review the concept and retry."}</Text>
+                    <View style={styles.buttonRow}>
+                      <ActionButton title="Start Test" primary onPress={startTestAttempt} />
+                      <ActionButton title="New Test Set" onPress={refreshTestSeries} />
+                    </View>
+                  </>
+                ) : (
+                  <>
+                    <View style={styles.testMetaRow}>
+                      <View style={styles.testMetaPill}>
+                        <Text style={styles.testMetaText}>Difficulty: {testDifficulty}</Text>
+                      </View>
+                      <View style={styles.testMetaPill}>
+                        <Text style={styles.testMetaText}>
+                          Score: {testCorrectCount}/{testTotalCount} ({testPercent}%)
+                        </Text>
+                      </View>
+                      <View style={styles.testMetaPill}>
+                        <Text style={styles.testMetaText}>Answered: {testAnsweredCount}/{testTotalCount}</Text>
+                      </View>
+                      <View style={styles.testMetaPill}>
+                        <Text style={styles.testMetaText}>Time: {formatTimer(testTimerMs)}</Text>
+                      </View>
+                    </View>
+
+                    {testPhase === "finished" && (
+                      <View style={styles.testResultBox}>
+                        <Text style={styles.deliverableLabel}>Result</Text>
+                        <Text style={styles.muted}>
+                          You finished the test. Score: {testCorrectCount}/{testTotalCount} ({testPercent}%) in{" "}
+                          {formatTimer(testTimerMs)}.
+                        </Text>
                       </View>
                     )}
-                  </View>
-                ))}
+
+                    {testPhase === "in_progress" ? (
+                      <View style={styles.testTimerCard}>
+                        <View style={styles.sectionRow}>
+                          <Text style={styles.testTimerTitle}>Timer</Text>
+                          <View style={styles.testTimerStatePill}>
+                            <Text style={styles.testTimerStateText}>
+                              {testTimerState === "running"
+                                ? "Running"
+                                : testTimerState === "paused"
+                                  ? "Paused"
+                                  : "Stopped"}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={styles.testTimerValue}>{formatTimer(testTimerMs)}</Text>
+                        <View style={styles.buttonRow}>
+                          <ActionButton
+                            title={testTimerState === "running" ? "Pause" : "Start"}
+                            primary
+                            onPress={testTimerState === "running" ? pauseTestTimer : startTestTimer}
+                          />
+                          <ActionButton title="Stop" danger onPress={stopTestTimer} />
+                        </View>
+                      </View>
+                    ) : (
+                      <View style={styles.buttonRow}>
+                        <Pressable
+                          onPress={() => setTestReveal((prev) => !prev)}
+                          style={[styles.compilerToolPill, testReveal && styles.compilerToolPillActiveAlt]}
+                        >
+                          <Text style={[styles.compilerToolPillText, testReveal && styles.compilerToolPillTextActive]}>
+                            {testReveal ? "Hide Answers" : "Show Answers"}
+                          </Text>
+                        </Pressable>
+                        <ActionButton title="Try Again" primary onPress={startTestAttempt} />
+                        <ActionButton title="Change Level" onPress={() => resetTestAttempt("setup")} />
+                      </View>
+                    )}
+
+                    <View style={styles.buttonRow}>
+                      <ActionButton title="New Test Set" primary onPress={refreshTestSeries} />
+                    </View>
+
+                    {testSeries.map((item, index) => (
+                      <View key={`${item.title}-${index}`} style={styles.testCard}>
+                        <Text style={styles.kicker}>Test {item.index || index + 1}</Text>
+                        <Text style={styles.milestoneTitle}>{item.title}</Text>
+                        {!!item.topic && <Text style={styles.testTopic}>{String(item.topic)}</Text>}
+                        <Text style={styles.questionPrompt}>{item.question}</Text>
+                        <View style={styles.mcqList}>
+                          {(item.options || []).map((opt, optIndex) => {
+                            const picked = testMcqAnswers?.[item.id];
+                            const selected = picked === optIndex;
+                            const correct = testReveal && optIndex === item.correctIndex;
+                            const wrong = testReveal && selected && picked !== item.correctIndex;
+                            const locked = testPhase !== "in_progress";
+                            return (
+                              <Pressable
+                                key={`${item.id}-opt-${optIndex}`}
+                                onPress={() => {
+                                  if (locked) return;
+                                  setTestMcqAnswers((prev) => ({ ...(prev || {}), [item.id]: optIndex }));
+                                }}
+                                style={[
+                                  styles.mcqOption,
+                                  selected && styles.mcqOptionSelected,
+                                  correct && styles.mcqOptionCorrect,
+                                  wrong && styles.mcqOptionWrong,
+                                  locked && styles.mcqOptionLocked,
+                                ]}
+                              >
+                                <Text style={styles.mcqOptionKey}>{String.fromCharCode(65 + optIndex)}</Text>
+                                <Text style={styles.mcqOptionText}>{String(opt)}</Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                        {testReveal && (
+                          <View style={styles.deliverableBox}>
+                            <Text style={styles.deliverableLabel}>Explanation</Text>
+                            <Text style={styles.muted}>{item.explanation || "Review the concept and retry."}</Text>
+                          </View>
+                        )}
+                      </View>
+                    ))}
+                  </>
+                )}
               </View>
             )}
 
@@ -3982,6 +4059,7 @@ const styles = StyleSheet.create({
   mcqOptionSelected: { backgroundColor: "#102243", borderColor: "#2857a4" },
   mcqOptionCorrect: { backgroundColor: "rgba(99,210,255,0.12)", borderColor: "#2b6bb3" },
   mcqOptionWrong: { backgroundColor: "rgba(255,139,139,0.12)", borderColor: "#633042" },
+  mcqOptionLocked: { opacity: 0.72 },
   mcqOptionKey: {
     width: 24,
     height: 24,
@@ -3998,6 +4076,14 @@ const styles = StyleSheet.create({
     paddingTop: 3,
   },
   mcqOptionText: { flex: 1, color: "#dbe8fb", lineHeight: 20, fontSize: 13, fontWeight: "600" },
+  testResultBox: {
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: "rgba(99,210,255,0.06)",
+    borderWidth: 1,
+    borderColor: "#1a2d57",
+  },
   legendRow: { flexDirection: "row", alignItems: "center", gap: 14, marginTop: 10 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
