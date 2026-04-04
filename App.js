@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
+  ImageBackground,
+  LayoutAnimation,
   Linking,
   Pressable,
   Platform,
@@ -12,6 +14,8 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  NativeModules,
+  UIManager,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -58,6 +62,7 @@ const STORAGE_KEYS = {
   roadmapCoach: "neuralpath_roadmap_coach",
   progressHistory: "neuralpath_progress_history",
   compilerPrefs: "neuralpath_compiler_prefs",
+  resumePack: "neuralpath_resume_pack",
 };
 
 const DEFAULT_PROFILE = {
@@ -96,11 +101,119 @@ const FOCUS_AREAS = [
   "LLM Apps",
   "Machine Learning",
   "Data Science",
+  "DSA & Interview Prep",
   "MLOps",
   "Computer Vision",
   "NLP",
   "AI Product Engineering",
 ];
+
+const DSA_ROLE_KEYWORDS = [
+  "developer",
+  "software engineer",
+  "backend",
+  "frontend",
+  "full-stack",
+  "full stack",
+  "mobile app",
+  "sde",
+];
+
+const DSA_GOAL_KEYWORDS = [
+  "dsa",
+  "data structure",
+  "algorithm",
+  "algorithms",
+  "leetcode",
+  "coding interview",
+  "problem solving",
+  "competitive programming",
+  "interview prep",
+];
+
+const DSA_PATTERN_LADDER = [
+  "Arrays & Strings",
+  "Hash Map / Set",
+  "Two Pointers",
+  "Sliding Window",
+  "Stack / Queue",
+  "Linked List",
+  "Binary Search",
+  "Trees / BST",
+  "Graphs",
+  "Dynamic Programming",
+];
+
+const DSA_WEEKLY_SYSTEM = [
+  "Day 1-2: Learn one pattern and solve 3 easy + 1 medium problem.",
+  "Day 3-4: Solve 2 medium problems with dry-run + complexity analysis.",
+  "Day 5: Timed round (45-60 min) + post-analysis of mistakes.",
+  "Day 6: Revision using error log and flashcards of patterns.",
+  "Day 7: Mock interview explanation practice (intuition -> code -> complexity).",
+];
+
+const DSA_THEORY_MODULES = [
+  {
+    title: "Big-O Basics",
+    concept: "Measure time and space growth with input size n (O(1), O(log n), O(n), O(n log n), O(n^2)).",
+    focus: "Always explain time + space in interviews.",
+  },
+  {
+    title: "Arrays & Strings",
+    concept: "Understand indexing, traversal, prefix sums, and in-place updates.",
+    focus: "Watch edge cases: empty array, single element, duplicates.",
+  },
+  {
+    title: "Hashing",
+    concept: "Use hash map/set for constant-time lookup and frequency counting.",
+    focus: "Great for 'find pair', counting, and dedup problems.",
+  },
+  {
+    title: "Two Pointers & Sliding Window",
+    concept: "Shrink/expand ranges to optimize brute-force nested loops.",
+    focus: "Use when array/string has ordered or contiguous constraints.",
+  },
+  {
+    title: "Stack, Queue, Linked List",
+    concept: "Stack for LIFO patterns, queue for BFS/order flow, linked list for pointer operations.",
+    focus: "Master pointer movement and null checks carefully.",
+  },
+  {
+    title: "Trees & Recursion",
+    concept: "Recursive structure: base case + recursive relation + traversal order (pre/in/post/BFS).",
+    focus: "Track recursion depth and subtree return values.",
+  },
+  {
+    title: "Graphs",
+    concept: "Model nodes/edges and solve with BFS/DFS, visited sets, and adjacency lists.",
+    focus: "Check connected components, shortest path basics, cycle detection.",
+  },
+  {
+    title: "Binary Search",
+    concept: "Search monotonic spaces by halving range each step.",
+    focus: "Careful with low/high updates and off-by-one boundaries.",
+  },
+  {
+    title: "Dynamic Programming",
+    concept: "Break problem into overlapping subproblems with memoization/tabulation.",
+    focus: "Define state, transition, base cases before coding.",
+  },
+  {
+    title: "Greedy Strategy",
+    concept: "Pick local best choice when proof of optimality exists.",
+    focus: "If greedy proof is unclear, compare against DP/backtracking.",
+  },
+];
+
+function profileNeedsDsaTraining(currentProfile = {}) {
+  const focus = String(currentProfile?.focusArea || "").toLowerCase();
+  const role = String(currentProfile?.targetRole || "").toLowerCase();
+  const goals = String(currentProfile?.goals || "").toLowerCase();
+
+  if (focus.includes("dsa")) return true;
+  if (DSA_GOAL_KEYWORDS.some((keyword) => goals.includes(keyword))) return true;
+  return DSA_ROLE_KEYWORDS.some((keyword) => role.includes(keyword));
+}
 
 const TARGET_ROLES = [
   "AI Engineer",
@@ -150,14 +263,60 @@ const COMPILER_FILE_BY_LANGUAGE = {
   HTML: "index.html",
 };
 
+function detectCompilerHost() {
+  const envHost =
+    typeof process !== "undefined" &&
+    process.env &&
+    typeof process.env.EXPO_PUBLIC_COMPILER_HOST === "string"
+      ? process.env.EXPO_PUBLIC_COMPILER_HOST.trim()
+      : "";
+  if (envHost) return envHost;
+
+  if (typeof window !== "undefined" && window?.location?.hostname) {
+    return window.location.hostname;
+  }
+
+  const scriptURL = NativeModules?.SourceCode?.scriptURL;
+  if (typeof scriptURL === "string" && scriptURL.trim()) {
+    try {
+      const parsed = new URL(scriptURL);
+      if (parsed.hostname) return parsed.hostname;
+    } catch {
+      const fallbackMatch = scriptURL.match(/https?:\/\/([^/:]+)/i);
+      if (fallbackMatch?.[1]) return fallbackMatch[1];
+    }
+  }
+
+  return "localhost";
+}
+
+const defaultCompilerHost = detectCompilerHost();
+
 const COMPILER_PROXY_URL =
   (typeof process !== "undefined" &&
     process.env &&
     typeof process.env.EXPO_PUBLIC_COMPILER_PROXY_URL === "string" &&
     process.env.EXPO_PUBLIC_COMPILER_PROXY_URL.trim()) ||
-  "http://192.168.29.83:3000/api/execute";
+  `http://${defaultCompilerHost}:3000/api/execute`;
+
+const COMPILER_PROXY_HEALTH_URL = `http://${defaultCompilerHost}:3000/health`;
+
+const COMPILER_PROXY_CANDIDATES = Array.from(
+  new Set([
+    COMPILER_PROXY_URL,
+    `http://${defaultCompilerHost}:3000/api/execute`,
+    `http://${defaultCompilerHost}:5050/api/execute`,
+    Platform.OS === "android" ? "http://10.0.2.2:3000/api/execute" : "",
+    Platform.OS === "android" ? "http://10.0.2.2:5050/api/execute" : "",
+    "http://localhost:3000/api/execute",
+    "http://127.0.0.1:3000/api/execute",
+    "http://localhost:5050/api/execute",
+    "http://127.0.0.1:5050/api/execute",
+  ].filter(Boolean))
+);
 
 const APP_LOGO = require("./assets/app-logo.png");
+const BACKGROUND_IMAGE = require("./background.png");
 
 const SIDEBAR_SECTIONS = [
   {
@@ -172,6 +331,7 @@ const SIDEBAR_SECTIONS = [
     title: "Learn",
     items: [
       { id: "learningPath", label: "Learning Path", icon: "📚" },
+      { id: "dsaLearning", label: "DSA Learning", icon: "🧠" },
       { id: "dailyQuestion", label: "Daily Question", icon: "🗓️" },
       { id: "testSeries", label: "Test Series", icon: "🧪" },
     ],
@@ -179,6 +339,7 @@ const SIDEBAR_SECTIONS = [
   {
     title: "Track",
     items: [
+      { id: "jobs", label: "Jobs", icon: "💼" },
       { id: "progressCharts", label: "Progress", icon: "📈" },
       { id: "videoResources", label: "Video Resources", icon: "🎥" },
     ],
@@ -217,6 +378,46 @@ function hashString(value) {
 function pickFromBank(bank, seed) {
   if (!bank.length) return null;
   return bank[seed % bank.length];
+}
+
+function createSeededRandom(seed) {
+  let state = Math.abs(Number(seed) || 1) % 2147483647;
+  if (state === 0) state = 1;
+  return () => {
+    state = (state * 48271) % 2147483647;
+    return state / 2147483647;
+  };
+}
+
+function shuffleOptionsWithSeed(options, seed) {
+  const list = Array.isArray(options) ? options.slice() : [];
+  const random = createSeededRandom(seed);
+  for (let i = list.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    const temp = list[i];
+    list[i] = list[j];
+    list[j] = temp;
+  }
+  return list;
+}
+
+function randomizeMcqOptions(item, seed) {
+  if (!item || !Array.isArray(item.options)) return item;
+  const currentCorrectIndex = Number(item.correctIndex);
+  if (!Number.isInteger(currentCorrectIndex) || currentCorrectIndex < 0 || currentCorrectIndex >= item.options.length) {
+    return item;
+  }
+
+  const indexedOptions = item.options.map((option, originalIndex) => ({ option, originalIndex }));
+  const shuffled = shuffleOptionsWithSeed(indexedOptions, seed);
+  const nextCorrectIndex = shuffled.findIndex((entry) => entry.originalIndex === currentCorrectIndex);
+  if (nextCorrectIndex < 0) return item;
+
+  return {
+    ...item,
+    options: shuffled.map((entry) => entry.option),
+    correctIndex: nextCorrectIndex,
+  };
 }
 
 function getLoginStreak(loginDays) {
@@ -267,7 +468,213 @@ const DAILY_QUESTION_BANK = [
     answer:
       "A strong answer is binary: someone else can say 'done' or 'not done' without guessing.",
   },
+  {
+    id: "dq-tradeoff",
+    title: "What tradeoff are you making?",
+    prompt:
+      "You can optimize only one today: speed, quality, or cost. Which one and why? Add one risk and your mitigation.",
+    answer:
+      "A strong answer names one priority, one clear risk, and one mitigation action.",
+  },
+  {
+    id: "dq-prioritization",
+    title: "What will you do first?",
+    prompt:
+      "You have 3 tasks and only 90 minutes. Rank them and justify the order using impact and urgency.",
+    answer:
+      "A strong answer prioritizes by impact-first logic and explains why low-impact tasks are delayed.",
+  },
+  {
+    id: "dq-quality",
+    title: "How will you test this quickly?",
+    prompt:
+      "List 3 test cases for today's work: happy path, edge case, and failure case. Include expected output.",
+    answer:
+      "A strong answer includes realistic input-output checks and at least one failure mode.",
+  },
+  {
+    id: "dq-communication",
+    title: "How would you explain your work?",
+    prompt:
+      "Write a 4-line status update for your manager/recruiter: what you built, what changed, what is blocked, what is next.",
+    answer:
+      "A strong answer is clear, measurable, and avoids vague wording.",
+  },
+  {
+    id: "dq-project-scope",
+    title: "What can you ship by tonight?",
+    prompt:
+      "Shrink your project to the smallest production-like version you can demo today. Define exact scope boundaries.",
+    answer:
+      "A strong answer says what is in scope and out of scope with one usable end-to-end flow.",
+  },
+  {
+    id: "dq-reflection",
+    title: "What did you learn yesterday?",
+    prompt:
+      "Name one mistake from yesterday, what caused it, and one concrete change to avoid it today.",
+    answer:
+      "A strong answer includes root cause and behavior change, not just a generic lesson.",
+  },
 ];
+
+const DAILY_DSA_QUESTION_BANK = [
+  {
+    id: "dq-dsa-complexity",
+    title: "Complexity check",
+    prompt:
+      "Pick one problem you solved recently. State time and space complexity of your approach and one better alternative.",
+    answer:
+      "A strong answer includes Big-O and explains tradeoff between current and improved approach.",
+  },
+  {
+    id: "dq-dsa-pattern",
+    title: "Pattern recognition",
+    prompt:
+      "Classify today's coding problem into one pattern (two pointers, sliding window, stack, graph, DP, etc.) and explain why.",
+    answer:
+      "A strong answer maps constraints to pattern choice with reasoning.",
+  },
+  {
+    id: "dq-dsa-edge-cases",
+    title: "Edge cases first",
+    prompt:
+      "List 5 edge cases for your target problem before coding. Include empty input, duplicates, and max constraints.",
+    answer:
+      "A strong answer anticipates constraints and catches corner cases early.",
+  },
+  {
+    id: "dq-dsa-dryrun",
+    title: "Dry run discipline",
+    prompt:
+      "Dry-run your algorithm on a small example and show each state update step by step.",
+    answer:
+      "A strong answer proves correctness by tracing variable changes clearly.",
+  },
+  {
+    id: "dq-dsa-optimization",
+    title: "Can you optimize further?",
+    prompt:
+      "Your brute-force works. Describe the optimized version and what data structure enables the speedup.",
+    answer:
+      "A strong answer compares brute-force vs optimized and names the enabling data structure.",
+  },
+  {
+    id: "dq-dsa-interview",
+    title: "Interview explanation",
+    prompt:
+      "Explain your solution in interview format: intuition, approach, complexity, and failure case in under 2 minutes.",
+    answer:
+      "A strong answer is structured, concise, and includes complexity plus edge-case behavior.",
+  },
+];
+
+const DAILY_ANSWER_RUBRIC = {
+  "dq-portfolio-proof": {
+    groups: [
+      ["user", "customer", "persona", "audience", "target user", "problem"],
+      ["demo", "prototype", "mvp", "feature", "build", "ship"],
+      ["measure", "metric", "latency", "accuracy", "feedback", "success", "kpi"],
+    ],
+    label: "Include: user/problem + smallest demo + how you'll measure success.",
+  },
+  "dq-interview-story": {
+    groups: [
+      ["situation", "context"],
+      ["task", "goal"],
+      ["action", "did", "built", "implemented"],
+      ["result", "outcome", "impact", "shipped", "measured"],
+    ],
+    label: "Use STAR: situation + task + action + result.",
+  },
+  "dq-debugging": {
+    groups: [
+      ["hypothesis", "hypotheses", "guess", "suspect"],
+      ["log", "trace", "experiment", "test", "reproduce"],
+      ["confirm", "reject", "validate", "prove", "disprove"],
+    ],
+    label: "List hypotheses + first check for each (log/experiment) + how it confirms/rejects.",
+  },
+  "dq-learning-plan": {
+    groups: [
+      ["deliverable", "pr", "pull request", "demo", "test", "notebook", "feature"],
+      ["done", "definition of done", "criteria", "acceptance", "complete"],
+    ],
+    label: "Name one deliverable + exact definition of done.",
+  },
+};
+
+function normalizeDailyEntry(entry) {
+  if (!entry || typeof entry !== "object") {
+    return { questionIds: [], items: {} };
+  }
+
+  if (entry.items && typeof entry.items === "object" && !Array.isArray(entry.items)) {
+    const questionIds = Array.isArray(entry.questionIds) ? entry.questionIds.filter(Boolean) : Object.keys(entry.items);
+    return { questionIds, items: entry.items };
+  }
+
+  if (typeof entry.questionId === "string") {
+    const questionId = entry.questionId;
+    return {
+      questionIds: [questionId],
+      items: {
+        [questionId]: {
+          answer: typeof entry.answer === "string" ? entry.answer : "",
+          isCorrect: typeof entry.isCorrect === "boolean" ? entry.isCorrect : false,
+          score: Number(entry.score || 0),
+          total: Number(entry.total || 0),
+          missingLabels: Array.isArray(entry.missingLabels) ? entry.missingLabels : [],
+          savedAt: entry.savedAt || "",
+        },
+      },
+    };
+  }
+
+  return { questionIds: [], items: {} };
+}
+
+function getAnsweredCountFromDailyEntry(entry) {
+  const normalized = normalizeDailyEntry(entry);
+  return Object.values(normalized.items || {}).filter((item) => String(item?.answer || "").trim()).length;
+}
+
+function getDraftMapFromDailyEntry(entry) {
+  const normalized = normalizeDailyEntry(entry);
+  const drafts = {};
+  Object.entries(normalized.items || {}).forEach(([questionId, item]) => {
+    if (typeof questionId !== "string") return;
+    drafts[questionId] = typeof item?.answer === "string" ? item.answer : "";
+  });
+  return drafts;
+}
+
+function normalizeTextForMatch(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function evaluateDailyAnswer(questionId, answerText) {
+  const rubric = DAILY_ANSWER_RUBRIC[questionId];
+  if (!rubric?.groups?.length) {
+    return { isCorrect: Boolean(answerText?.trim()), score: 0, total: 0, missingLabels: [] };
+  }
+
+  const normalized = normalizeTextForMatch(answerText);
+  if (!normalized) {
+    return { isCorrect: false, score: 0, total: rubric.groups.length, missingLabels: [rubric.label] };
+  }
+
+  const hit = rubric.groups.map((group) => group.some((keyword) => normalized.includes(normalizeTextForMatch(keyword))));
+  const score = hit.filter(Boolean).length;
+  const total = rubric.groups.length;
+  const isCorrect = score === total;
+  const missingLabels = isCorrect ? [] : [rubric.label];
+  return { isCorrect, score, total, missingLabels };
+}
 
 const TEST_SERIES_BANK = [
   {
@@ -443,6 +850,23 @@ const YOUTUBE_RECOMMENDATIONS = {
       reason: "Strengthen the querying skills most roles require.",
     },
   ],
+  "DSA & Interview Prep": [
+    {
+      name: "DSA interview patterns (YouTube search)",
+      url: "https://www.youtube.com/results?search_query=dsa+interview+patterns+for+placements",
+      reason: "Learn repeatable problem-solving patterns used in coding interviews.",
+    },
+    {
+      name: "LeetCode roadmap by topic (YouTube search)",
+      url: "https://www.youtube.com/results?search_query=leetcode+roadmap+arrays+dp+graph",
+      reason: "Build daily progression across core data structures and algorithms.",
+    },
+    {
+      name: "Time complexity + optimization practice (YouTube search)",
+      url: "https://www.youtube.com/results?search_query=time+complexity+optimization+coding+interview",
+      reason: "Improve from brute-force to optimal approaches with clear tradeoffs.",
+    },
+  ],
   MLOps: [
     {
       name: "Deployment + monitoring (YouTube search)",
@@ -490,10 +914,133 @@ const YOUTUBE_RECOMMENDATIONS = {
   ],
 };
 
+function toYouTubeSearchUrl(query) {
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(String(query || "").trim())}`;
+}
+
+function resolveVideoFocusKey(targetRoleText, focusAreaText, goalsText = "") {
+  const targetLower = String(targetRoleText || "").toLowerCase();
+  const focusLower = String(focusAreaText || "").toLowerCase();
+  const goalsLower = String(goalsText || "").toLowerCase();
+
+  if (targetLower.includes("mlops") || targetLower.includes("devops") || focusLower.includes("mlops")) return "MLOps";
+  if (targetLower.includes("data scientist") || targetLower.includes("data analyst") || focusLower.includes("data science")) {
+    return "Data Science";
+  }
+  if (
+    focusLower.includes("dsa") ||
+    DSA_GOAL_KEYWORDS.some((keyword) => goalsLower.includes(keyword)) ||
+    targetLower.includes("developer") ||
+    targetLower.includes("software engineer")
+  ) {
+    return "DSA & Interview Prep";
+  }
+  if (targetLower.includes("computer vision") || focusLower.includes("computer vision")) return "Computer Vision";
+  if (targetLower.includes("nlp") || targetLower.includes("prompt engineer") || focusLower === "nlp") return "NLP";
+  if (targetLower.includes("product manager") || targetLower.includes("product designer") || focusLower.includes("product")) {
+    return "AI Product Engineering";
+  }
+  if (focusLower.includes("machine learning")) return "Machine Learning";
+  if (focusLower.includes("llm")) return "LLM Apps";
+  return focusAreaText || "default";
+}
+
+function getRoadmapSpecificVideoRecommendations(roadmap, targetRole, focusArea) {
+  if (!roadmap) return [];
+
+  const roadmapTitle = String(roadmap.title || "").trim();
+  const scope = [targetRole, focusArea].filter(Boolean).join(" ").trim();
+  const searches = [];
+
+  const addSearch = (name, query, reason) => {
+    const cleanQuery = String(query || "").trim();
+    if (!cleanQuery) return;
+    searches.push({
+      name,
+      url: toYouTubeSearchUrl(cleanQuery),
+      reason,
+    });
+  };
+
+  if (scope) {
+    addSearch(
+      `${scope} full career path (YouTube search)`,
+      `${scope} complete career roadmap`,
+      "Get an end-to-end walkthrough of the full path before diving into milestones."
+    );
+  }
+
+  if (roadmapTitle) {
+    addSearch(
+      `${roadmapTitle} walkthrough (YouTube search)`,
+      `${roadmapTitle} tutorial roadmap`,
+      "Use roadmap-title searches to find videos aligned with this exact track."
+    );
+  }
+
+  (Array.isArray(roadmap.milestones) ? roadmap.milestones : []).forEach((milestone) => {
+    const milestoneTitle = String(milestone?.title || "").trim();
+    if (!milestoneTitle) return;
+    const milestoneScope = [targetRole, milestoneTitle].filter(Boolean).join(" ").trim();
+    addSearch(
+      `${milestoneTitle} roadmap videos (YouTube search)`,
+      `${milestoneScope} project tutorial`,
+      `Deep-dive videos for the "${milestoneTitle}" stage of your path.`
+    );
+  });
+
+  (Array.isArray(roadmap.projects) ? roadmap.projects : []).forEach((project) => {
+    const projectTitle = String(project?.title || "").trim();
+    if (!projectTitle) return;
+    const projectScope = [targetRole, projectTitle].filter(Boolean).join(" ").trim();
+    addSearch(
+      `${projectTitle} build guide (YouTube search)`,
+      `${projectScope} full project build`,
+      "Project build videos help convert milestones into portfolio-ready outputs."
+    );
+  });
+
+  return searches;
+}
+
 function getVideoRecommendations(roadmap, profile) {
-  const key = roadmap?.focusArea || profile?.focusArea || "default";
-  const list = YOUTUBE_RECOMMENDATIONS[key] || YOUTUBE_RECOMMENDATIONS.default;
-  return list.map((item) => ({ ...item, type: "YouTube" }));
+  const targetRole = (roadmap?.targetRole || roadmap?.profile?.targetRole || profile?.targetRole || "").trim();
+  if (!targetRole) return [];
+
+  const focusArea = (roadmap?.focusArea || roadmap?.profile?.focusArea || profile?.focusArea || "").trim();
+  const goals = (roadmap?.profile?.goals || profile?.goals || "").trim();
+  const focusKey = resolveVideoFocusKey(targetRole, focusArea, goals);
+  const focusList = YOUTUBE_RECOMMENDATIONS[focusKey] || YOUTUBE_RECOMMENDATIONS.default;
+  const roadmapSpecific = getRoadmapSpecificVideoRecommendations(roadmap, targetRole, focusArea);
+
+  const roleSpecific = [
+    {
+      name: `${targetRole} roadmap projects (YouTube search)`,
+      url: toYouTubeSearchUrl(`${targetRole} roadmap portfolio projects`),
+      reason: `Find role-specific project ideas and execution plans for ${targetRole}.`,
+    },
+    {
+      name: `${targetRole} interview prep (YouTube search)`,
+      url: toYouTubeSearchUrl(`${targetRole} interview questions and answers`),
+      reason: `Prepare for the most common interview patterns in ${targetRole}.`,
+    },
+    {
+      name: `${targetRole} day-in-the-life + skills (YouTube search)`,
+      url: toYouTubeSearchUrl(`${targetRole} day in the life required skills`),
+      reason: `Understand real job expectations and which skills matter first.`,
+    },
+  ];
+
+  const merged = [...roleSpecific, ...roadmapSpecific, ...focusList];
+  const seen = new Set();
+  const unique = merged.filter((item) => {
+    const key = `${item.name}::${item.url}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+
+  return unique.map((item) => ({ ...item, type: "YouTube" }));
 }
 
 function normalizeRoadmap(data) {
@@ -527,6 +1074,20 @@ function normalizeRoadmap(data) {
 function getTrackConfig(currentProfile) {
   const targetRole = (currentProfile.targetRole || "").toLowerCase();
   const focusArea = (currentProfile.focusArea || "").toLowerCase();
+  const needsDsa = profileNeedsDsaTraining(currentProfile);
+
+  if (focusArea.includes("dsa") || needsDsa) {
+    return {
+      roleHeadline: "DSA-focused interview-ready engineer",
+      foundations: ["Arrays", "Strings", "Hash Maps", "Complexity Analysis"],
+      specialization: ["Two pointers", "Sliding window", "Trees/Graphs", "Dynamic Programming"],
+      projects: [
+        "LeetCode pattern tracker dashboard",
+        "Algorithm visualizer with complexity comparison",
+        "Mock interview simulator with timed coding rounds",
+      ],
+    };
+  }
 
   if (targetRole.includes("data") || focusArea.includes("data science")) {
     return {
@@ -583,6 +1144,986 @@ function getHoursLabel(weeklyHours) {
   if (weeklyHours <= 6) return "light";
   if (weeklyHours <= 12) return "steady";
   return "aggressive";
+}
+
+const RESUME_SKILL_PATTERNS = [
+  { name: "Python", pattern: /\bpython\b/i },
+  { name: "JavaScript", pattern: /\bjavascript\b|\bnode\.?js\b/i },
+  { name: "TypeScript", pattern: /\btypescript\b|\bts\b/i },
+  { name: "React", pattern: /\breact\b/i },
+  { name: "React Native", pattern: /\breact native\b/i },
+  { name: "SQL", pattern: /\bsql\b|\bpostgres\b|\bmysql\b/i },
+  { name: "MongoDB", pattern: /\bmongodb\b|\bmongo\b/i },
+  { name: "Docker", pattern: /\bdocker\b/i },
+  { name: "Kubernetes", pattern: /\bkubernetes\b|\bk8s\b/i },
+  { name: "AWS", pattern: /\baws\b|\bamazon web services\b/i },
+  { name: "GCP", pattern: /\bgcp\b|\bgoogle cloud\b/i },
+  { name: "Azure", pattern: /\bazure\b/i },
+  { name: "TensorFlow", pattern: /\btensorflow\b/i },
+  { name: "PyTorch", pattern: /\bpytorch\b/i },
+  { name: "Scikit-learn", pattern: /\bscikit\b|\bsklearn\b/i },
+  { name: "FastAPI", pattern: /\bfastapi\b/i },
+  { name: "NLP", pattern: /\bnlp\b|\bnatural language\b/i },
+  { name: "Computer Vision", pattern: /\bcomputer vision\b|\bopencv\b/i },
+  { name: "MLOps", pattern: /\bmlops\b|\bml ops\b/i },
+  { name: "LLM", pattern: /\bllm\b|\blarge language model\b|\brag\b|\bprompt\b/i },
+  { name: "Git", pattern: /\bgit\b|\bgithub\b/i },
+  { name: "CI/CD", pattern: /\bci\/cd\b|\bcontinuous integration\b/i },
+];
+
+const RESUME_ROLE_PATTERNS = [
+  { role: "AI Engineer", pattern: /\bai engineer\b|\bllm\b|\brag\b|\bgenai\b/i },
+  {
+    role: "Machine Learning Engineer",
+    pattern: /\bmachine learning\b|\bml engineer\b|\btensorflow\b|\bpytorch\b|\bmodel training\b/i,
+  },
+  { role: "Data Scientist", pattern: /\bdata scientist\b|\bstatistics\b|\bexperiment\b|\bhypothesis\b/i },
+  { role: "Data Analyst", pattern: /\bdata analyst\b|\bdashboard\b|\bbi\b|\bsql\b/i },
+  { role: "MLOps Engineer", pattern: /\bmlops\b|\bmodel deployment\b|\bmonitoring\b|\bkubernetes\b/i },
+  { role: "NLP Engineer", pattern: /\bnlp\b|\btransformers\b|\btext classification\b/i },
+  { role: "Computer Vision Engineer", pattern: /\bcomputer vision\b|\bopencv\b|\bobject detection\b/i },
+  { role: "Backend Developer", pattern: /\bbackend\b|\bapi\b|\bmicroservice\b|\bexpress\b|\bfastapi\b/i },
+  { role: "Full-Stack Developer", pattern: /\bfull[\s-]?stack\b|\bfrontend\b|\bbackend\b|\breact\b/i },
+];
+
+const RESUME_FOCUS_PATTERNS = [
+  { focus: "LLM Apps", pattern: /\bllm\b|\brag\b|\bprompt\b|\bgenerative ai\b/i },
+  { focus: "Machine Learning", pattern: /\bmachine learning\b|\bmodel training\b|\bsupervised\b/i },
+  { focus: "Data Science", pattern: /\bdata science\b|\bstatistics\b|\bpython\b.*\bpandas\b/i },
+  { focus: "MLOps", pattern: /\bmlops\b|\bmodel deployment\b|\bmonitoring\b|\bkubernetes\b/i },
+  { focus: "Computer Vision", pattern: /\bcomputer vision\b|\bopencv\b|\bimage\b|\bobject detection\b/i },
+  { focus: "NLP", pattern: /\bnlp\b|\bnatural language\b|\btransformers\b/i },
+  { focus: "AI Product Engineering", pattern: /\bproduct\b|\buser\b|\bux\b|\bapi\b/i },
+];
+
+const DEFAULT_JOB_PREFERENCES = {
+  country: "Any",
+  state: "",
+};
+
+const JOB_COUNTRY_OPTIONS = [
+  "Any",
+  "India",
+  "United States",
+  "Canada",
+  "United Kingdom",
+  "Germany",
+  "Singapore",
+  "Australia",
+  "United Arab Emirates",
+];
+
+const JOB_STATE_SUGGESTIONS = {
+  India: ["Maharashtra", "Karnataka", "Telangana", "Delhi", "Tamil Nadu", "Gujarat", "Remote"],
+  "United States": ["California", "New York", "Texas", "Washington", "Massachusetts", "Remote"],
+  Canada: ["Ontario", "British Columbia", "Quebec", "Alberta", "Remote"],
+  "United Kingdom": ["England", "Scotland", "Wales", "Northern Ireland", "Remote"],
+  Germany: ["Berlin", "Bavaria", "Hamburg", "Hesse", "Remote"],
+  Singapore: ["Singapore", "Remote"],
+  Australia: ["New South Wales", "Victoria", "Queensland", "Western Australia", "Remote"],
+  "United Arab Emirates": ["Dubai", "Abu Dhabi", "Sharjah", "Remote"],
+};
+
+const COMPANY_CONTACT_DIRECTORY = {
+  Any: [
+    {
+      name: "NVIDIA",
+      domain: "nvidia.com",
+      website: "https://www.nvidia.com",
+      careersUrl: "https://www.nvidia.com/en-us/about-nvidia/careers/",
+      contactPageUrl: "https://www.nvidia.com/en-us/about-nvidia/contact-us/",
+      tags: ["ai", "mlops", "data"],
+    },
+    {
+      name: "IBM",
+      domain: "ibm.com",
+      website: "https://www.ibm.com",
+      careersUrl: "https://www.ibm.com/careers",
+      contactPageUrl: "https://www.ibm.com/contact",
+      tags: ["ai", "data", "product", "mlops"],
+    },
+    {
+      name: "Oracle",
+      domain: "oracle.com",
+      website: "https://www.oracle.com",
+      careersUrl: "https://www.oracle.com/careers/",
+      contactPageUrl: "https://www.oracle.com/corporate/contact/",
+      tags: ["data", "product", "mlops"],
+    },
+    {
+      name: "Salesforce",
+      domain: "salesforce.com",
+      website: "https://www.salesforce.com",
+      careersUrl: "https://careers.salesforce.com/en/jobs/",
+      contactPageUrl: "https://www.salesforce.com/company/contact-us/",
+      tags: ["ai", "product", "data"],
+    },
+  ],
+  India: [
+    {
+      name: "TCS",
+      domain: "tcs.com",
+      website: "https://www.tcs.com",
+      careersUrl: "https://www.tcs.com/careers",
+      contactPageUrl: "https://www.tcs.com/contact-us",
+      tags: ["ai", "data", "mlops", "product"],
+    },
+    {
+      name: "Infosys",
+      domain: "infosys.com",
+      website: "https://www.infosys.com",
+      careersUrl: "https://www.infosys.com/careers/",
+      contactPageUrl: "https://www.infosys.com/contact/",
+      tags: ["ai", "data", "mlops", "product"],
+    },
+    {
+      name: "Wipro",
+      domain: "wipro.com",
+      website: "https://www.wipro.com",
+      careersUrl: "https://careers.wipro.com/careers-home/",
+      contactPageUrl: "https://www.wipro.com/contact-wipro/",
+      tags: ["ai", "data", "mlops", "product"],
+    },
+    {
+      name: "HCLTech",
+      domain: "hcltech.com",
+      website: "https://www.hcltech.com",
+      careersUrl: "https://www.hcltech.com/careers",
+      contactPageUrl: "https://www.hcltech.com/contact-us",
+      tags: ["ai", "data", "mlops"],
+    },
+    {
+      name: "Fractal",
+      domain: "fractal.ai",
+      website: "https://fractal.ai",
+      careersUrl: "https://fractal.ai/careers/",
+      contactPageUrl: "https://fractal.ai/contact-us/",
+      tags: ["ai", "data"],
+    },
+  ],
+  "United States": [
+    {
+      name: "Google",
+      domain: "google.com",
+      website: "https://about.google",
+      careersUrl: "https://www.google.com/about/careers/applications/jobs/results/",
+      contactPageUrl: "https://about.google/contact-google/",
+      tags: ["ai", "data", "product", "mlops"],
+    },
+    {
+      name: "Microsoft",
+      domain: "microsoft.com",
+      website: "https://www.microsoft.com",
+      careersUrl: "https://jobs.careers.microsoft.com/global/en/search",
+      contactPageUrl: "https://support.microsoft.com/contactus",
+      tags: ["ai", "data", "product", "mlops"],
+    },
+    {
+      name: "Amazon",
+      domain: "amazon.com",
+      website: "https://www.amazon.com",
+      careersUrl: "https://www.amazon.jobs",
+      contactPageUrl: "https://www.amazon.com/gp/help/customer/contact-us",
+      tags: ["ai", "data", "product", "mlops"],
+    },
+    {
+      name: "Meta",
+      domain: "meta.com",
+      website: "https://www.meta.com",
+      careersUrl: "https://www.metacareers.com/jobs",
+      contactPageUrl: "https://about.meta.com/contact/",
+      tags: ["ai", "product", "data"],
+    },
+    {
+      name: "OpenAI",
+      domain: "openai.com",
+      website: "https://openai.com",
+      careersUrl: "https://openai.com/careers/",
+      contactPageUrl: "https://help.openai.com/",
+      tags: ["ai", "product"],
+    },
+  ],
+  Canada: [
+    {
+      name: "Shopify",
+      domain: "shopify.com",
+      website: "https://www.shopify.com",
+      careersUrl: "https://www.shopify.com/careers",
+      contactPageUrl: "https://www.shopify.com/contact",
+      tags: ["ai", "data", "product"],
+    },
+    {
+      name: "Cohere",
+      domain: "cohere.com",
+      website: "https://cohere.com",
+      careersUrl: "https://cohere.com/careers",
+      contactPageUrl: "https://cohere.com/contact",
+      tags: ["ai", "nlp", "product"],
+    },
+    {
+      name: "RBC",
+      domain: "rbc.com",
+      website: "https://www.rbc.com",
+      careersUrl: "https://jobs.rbc.com/ca/en",
+      contactPageUrl: "https://www.rbc.com/contact-us.html",
+      tags: ["data", "product", "mlops"],
+    },
+    {
+      name: "TD Bank",
+      domain: "td.com",
+      website: "https://www.td.com",
+      careersUrl: "https://jobs.td.com/en-CA/",
+      contactPageUrl: "https://www.td.com/ca/en/personal-banking/contact-us",
+      tags: ["data", "product", "mlops"],
+    },
+  ],
+  "United Kingdom": [
+    {
+      name: "Google DeepMind",
+      domain: "deepmind.com",
+      website: "https://deepmind.google",
+      careersUrl: "https://deepmind.google/about/careers/",
+      contactPageUrl: "https://deepmind.google/contact/",
+      tags: ["ai", "nlp", "computer vision"],
+    },
+    {
+      name: "Revolut",
+      domain: "revolut.com",
+      website: "https://www.revolut.com",
+      careersUrl: "https://www.revolut.com/careers/",
+      contactPageUrl: "https://www.revolut.com/contact-us/",
+      tags: ["data", "product", "mlops"],
+    },
+    {
+      name: "Barclays",
+      domain: "barclays.com",
+      website: "https://home.barclays",
+      careersUrl: "https://search.jobs.barclays/",
+      contactPageUrl: "https://home.barclays/contact-us/",
+      tags: ["data", "mlops", "product"],
+    },
+    {
+      name: "Arm",
+      domain: "arm.com",
+      website: "https://www.arm.com",
+      careersUrl: "https://careers.arm.com",
+      contactPageUrl: "https://www.arm.com/company/contact-us",
+      tags: ["ai", "mlops", "computer vision"],
+    },
+  ],
+  Germany: [
+    {
+      name: "SAP",
+      domain: "sap.com",
+      website: "https://www.sap.com",
+      careersUrl: "https://jobs.sap.com",
+      contactPageUrl: "https://www.sap.com/about/company/contact.html",
+      tags: ["ai", "data", "product", "mlops"],
+    },
+    {
+      name: "Siemens",
+      domain: "siemens.com",
+      website: "https://www.siemens.com",
+      careersUrl: "https://jobs.siemens.com",
+      contactPageUrl: "https://www.siemens.com/global/en/general/contact.html",
+      tags: ["ai", "data", "mlops", "computer vision"],
+    },
+    {
+      name: "Bosch",
+      domain: "bosch.com",
+      website: "https://www.bosch.com",
+      careersUrl: "https://www.bosch.com/careers/",
+      contactPageUrl: "https://www.bosch.com/contact/",
+      tags: ["ai", "data", "computer vision", "mlops"],
+    },
+    {
+      name: "Celonis",
+      domain: "celonis.com",
+      website: "https://www.celonis.com",
+      careersUrl: "https://www.celonis.com/careers/",
+      contactPageUrl: "https://www.celonis.com/contact/",
+      tags: ["data", "product", "ai"],
+    },
+  ],
+  Singapore: [
+    {
+      name: "Grab",
+      domain: "grab.com",
+      website: "https://www.grab.com",
+      careersUrl: "https://www.grab.careers/",
+      contactPageUrl: "https://www.grab.com/sg/contact/",
+      tags: ["ai", "data", "product"],
+    },
+    {
+      name: "Sea",
+      domain: "sea.com",
+      website: "https://www.sea.com",
+      careersUrl: "https://www.sea.com/careers",
+      contactPageUrl: "https://www.sea.com/contact",
+      tags: ["ai", "data", "mlops", "product"],
+    },
+    {
+      name: "GovTech Singapore",
+      domain: "tech.gov.sg",
+      website: "https://www.tech.gov.sg",
+      careersUrl: "https://www.tech.gov.sg/careers",
+      contactPageUrl: "https://www.tech.gov.sg/contact-us/",
+      tags: ["ai", "data", "product", "mlops"],
+    },
+    {
+      name: "DBS",
+      domain: "dbs.com",
+      website: "https://www.dbs.com",
+      careersUrl: "https://www.dbs.com/careers/",
+      contactPageUrl: "https://www.dbs.com/contact/default.page",
+      tags: ["data", "product", "mlops"],
+    },
+  ],
+  Australia: [
+    {
+      name: "Atlassian",
+      domain: "atlassian.com",
+      website: "https://www.atlassian.com",
+      careersUrl: "https://www.atlassian.com/company/careers",
+      contactPageUrl: "https://www.atlassian.com/company/contact",
+      tags: ["ai", "product", "mlops"],
+    },
+    {
+      name: "Canva",
+      domain: "canva.com",
+      website: "https://www.canva.com",
+      careersUrl: "https://www.canva.com/careers/",
+      contactPageUrl: "https://www.canva.com/help/contact-us/",
+      tags: ["ai", "product", "data", "computer vision"],
+    },
+    {
+      name: "Telstra",
+      domain: "telstra.com.au",
+      website: "https://www.telstra.com.au",
+      careersUrl: "https://careers.telstra.com/",
+      contactPageUrl: "https://www.telstra.com.au/contact-us",
+      tags: ["data", "mlops", "product"],
+    },
+    {
+      name: "WiseTech Global",
+      domain: "wisetechglobal.com",
+      website: "https://www.wisetechglobal.com",
+      careersUrl: "https://www.wisetechglobal.com/careers/",
+      contactPageUrl: "https://www.wisetechglobal.com/contact-us/",
+      tags: ["ai", "data", "mlops", "product"],
+    },
+  ],
+  "United Arab Emirates": [
+    {
+      name: "G42",
+      domain: "g42.ai",
+      website: "https://www.g42.ai",
+      careersUrl: "https://www.g42.ai/careers",
+      contactPageUrl: "https://www.g42.ai/contact",
+      tags: ["ai", "data", "mlops"],
+    },
+    {
+      name: "Careem",
+      domain: "careem.com",
+      website: "https://www.careem.com",
+      careersUrl: "https://www.careem.com/en-AE/careers/",
+      contactPageUrl: "https://www.careem.com/en-AE/contact/",
+      tags: ["ai", "data", "product"],
+    },
+    {
+      name: "Emirates Group",
+      domain: "emirates.com",
+      website: "https://www.emirates.com",
+      careersUrl: "https://www.emiratesgroupcareers.com",
+      contactPageUrl: "https://www.emirates.com/ae/english/help/contact-emirates/",
+      tags: ["data", "mlops", "product"],
+    },
+    {
+      name: "e&",
+      domain: "eand.com",
+      website: "https://www.eand.com",
+      careersUrl: "https://www.eand.com/en/careers.html",
+      contactPageUrl: "https://www.eand.com/en/contact-us.html",
+      tags: ["ai", "data", "mlops", "product"],
+    },
+  ],
+};
+
+const JOB_SUGGESTION_LIBRARY = [
+  {
+    id: "job-ai-engineer",
+    title: "AI Engineer",
+    searchKeywords: "AI Engineer Generative AI LLM",
+    focusAreas: ["LLM Apps", "Machine Learning", "AI Product Engineering"],
+    skillTags: ["Python", "LLM", "FastAPI", "Docker", "Git"],
+    minYears: 0,
+  },
+  {
+    id: "job-ml-engineer",
+    title: "Machine Learning Engineer",
+    searchKeywords: "Machine Learning Engineer PyTorch TensorFlow",
+    focusAreas: ["Machine Learning", "MLOps"],
+    skillTags: ["Python", "TensorFlow", "PyTorch", "Scikit-learn", "Docker"],
+    minYears: 1,
+  },
+  {
+    id: "job-data-scientist",
+    title: "Data Scientist",
+    searchKeywords: "Data Scientist Python SQL",
+    focusAreas: ["Data Science", "Machine Learning"],
+    skillTags: ["Python", "SQL", "Scikit-learn", "Git"],
+    minYears: 0,
+  },
+  {
+    id: "job-mlops-engineer",
+    title: "MLOps Engineer",
+    searchKeywords: "MLOps Engineer Kubernetes Docker",
+    focusAreas: ["MLOps", "Machine Learning"],
+    skillTags: ["Docker", "Kubernetes", "AWS", "CI/CD", "Python"],
+    minYears: 1,
+  },
+  {
+    id: "job-nlp-engineer",
+    title: "NLP Engineer",
+    searchKeywords: "NLP Engineer Transformers LLM",
+    focusAreas: ["NLP", "LLM Apps"],
+    skillTags: ["Python", "NLP", "LLM", "PyTorch"],
+    minYears: 1,
+  },
+  {
+    id: "job-computer-vision-engineer",
+    title: "Computer Vision Engineer",
+    searchKeywords: "Computer Vision Engineer OpenCV",
+    focusAreas: ["Computer Vision", "Machine Learning"],
+    skillTags: ["Python", "Computer Vision", "PyTorch", "TensorFlow"],
+    minYears: 1,
+  },
+  {
+    id: "job-full-stack-ai-developer",
+    title: "Full-Stack AI Developer",
+    searchKeywords: "Full Stack AI Developer React Node",
+    focusAreas: ["AI Product Engineering", "LLM Apps"],
+    skillTags: ["JavaScript", "React", "Node.js", "LLM", "SQL"],
+    minYears: 0,
+  },
+  {
+    id: "job-genai-engineer",
+    title: "Generative AI Engineer",
+    searchKeywords: "Generative AI Engineer LangChain RAG",
+    focusAreas: ["LLM Apps", "AI Product Engineering", "NLP"],
+    skillTags: ["Python", "LLM", "NLP", "FastAPI", "Docker"],
+    minYears: 0,
+  },
+  {
+    id: "job-data-engineer",
+    title: "Data Engineer",
+    searchKeywords: "Data Engineer Python SQL ETL",
+    focusAreas: ["Data Science", "MLOps"],
+    skillTags: ["Python", "SQL", "AWS", "Docker", "Git"],
+    minYears: 1,
+  },
+  {
+    id: "job-ai-product-manager",
+    title: "AI Product Manager",
+    searchKeywords: "AI Product Manager Generative AI",
+    focusAreas: ["AI Product Engineering", "LLM Apps"],
+    skillTags: ["LLM", "Python", "SQL", "Git"],
+    minYears: 1,
+  },
+  {
+    id: "job-prompt-engineer",
+    title: "Prompt Engineer",
+    searchKeywords: "Prompt Engineer LLM RAG",
+    focusAreas: ["LLM Apps", "NLP"],
+    skillTags: ["LLM", "NLP", "Python", "Git"],
+    minYears: 0,
+  },
+  {
+    id: "job-ai-solutions-architect",
+    title: "AI Solutions Architect",
+    searchKeywords: "AI Solutions Architect Cloud MLOps",
+    focusAreas: ["MLOps", "AI Product Engineering", "Machine Learning"],
+    skillTags: ["AWS", "Docker", "Kubernetes", "Python", "CI/CD"],
+    minYears: 2,
+  },
+  {
+    id: "job-applied-ai-scientist",
+    title: "Applied AI Scientist",
+    searchKeywords: "Applied AI Scientist Machine Learning",
+    focusAreas: ["Machine Learning", "Data Science", "LLM Apps"],
+    skillTags: ["Python", "PyTorch", "TensorFlow", "Scikit-learn", "LLM"],
+    minYears: 1,
+  },
+  {
+    id: "job-analytics-engineer",
+    title: "Analytics Engineer",
+    searchKeywords: "Analytics Engineer SQL Python",
+    focusAreas: ["Data Science", "AI Product Engineering"],
+    skillTags: ["SQL", "Python", "Git", "Docker"],
+    minYears: 0,
+  },
+  {
+    id: "job-ml-research-intern",
+    title: "Machine Learning Research Intern",
+    searchKeywords: "Machine Learning Research Intern AI",
+    focusAreas: ["Machine Learning", "NLP", "Computer Vision"],
+    skillTags: ["Python", "PyTorch", "TensorFlow", "Git"],
+    minYears: 0,
+  },
+];
+
+function normalizeJobPreferences(preferences = {}) {
+  const rawCountry = String(preferences?.country ?? DEFAULT_JOB_PREFERENCES.country).trim();
+  const state = String(preferences?.state ?? DEFAULT_JOB_PREFERENCES.state)
+    .replace(/\s+/g, " ")
+    .trim();
+  const country = rawCountry || DEFAULT_JOB_PREFERENCES.country;
+  return { country, state };
+}
+
+function getJobLocationLabel(preferences = {}, includeAnyCountry = false) {
+  const normalized = normalizeJobPreferences(preferences);
+  const parts = [];
+  if (normalized.state) parts.push(normalized.state);
+  if (normalized.country && (includeAnyCountry || normalized.country !== "Any")) parts.push(normalized.country);
+  return parts.join(", ");
+}
+
+function inferCompanyTagsForJob(jobTitle) {
+  const lower = String(jobTitle || "").toLowerCase();
+  const tags = ["ai"];
+  if (/\bdata|analytics|scientist|analyst\b/.test(lower)) tags.push("data");
+  if (/\bmlops|architect|devops|platform\b/.test(lower)) tags.push("mlops");
+  if (/\bproduct|full-stack|full stack|backend|frontend|manager\b/.test(lower)) tags.push("product");
+  if (/\bnlp|language\b/.test(lower)) tags.push("nlp");
+  if (/\bvision|image\b/.test(lower)) tags.push("computer vision");
+  return Array.from(new Set(tags));
+}
+
+function buildEmailRoute(company) {
+  if (company?.contactEmail) return company.contactEmail;
+  if (company?.domain) return `Use careers form (common format: firstname.lastname@${company.domain}, verify first)`;
+  return "Use official careers/contact page.";
+}
+
+function buildPhoneRoute(company) {
+  if (company?.contactPhone) return company.contactPhone;
+  return "Use official contact page for local office/recruitment number.";
+}
+
+function getCompanyContactLeads(jobTitle, preferences = DEFAULT_JOB_PREFERENCES, limit = 3) {
+  const normalized = normalizeJobPreferences(preferences);
+  const roleTags = inferCompanyTagsForJob(jobTitle);
+  const localized = COMPANY_CONTACT_DIRECTORY[normalized.country] || [];
+  const global = COMPANY_CONTACT_DIRECTORY.Any || [];
+  const combined = [...localized, ...global];
+
+  const ranked = combined
+    .map((company) => {
+      const tags = Array.isArray(company?.tags) ? company.tags.map((tag) => String(tag || "").toLowerCase()) : [];
+      const tagScore = roleTags.reduce((sum, tag) => sum + (tags.includes(String(tag || "").toLowerCase()) ? 3 : 0), 0);
+      const countryBoost = normalized.country !== "Any" && localized.includes(company) ? 4 : 0;
+      return { company, score: tagScore + countryBoost };
+    })
+    .sort((a, b) => b.score - a.score || String(a.company?.name || "").localeCompare(String(b.company?.name || "")));
+
+  const picked = [];
+  const seen = new Set();
+  for (const entry of ranked) {
+    const nameKey = String(entry.company?.name || "").toLowerCase();
+    if (!nameKey || seen.has(nameKey)) continue;
+    seen.add(nameKey);
+    picked.push({
+      name: entry.company.name,
+      website: entry.company.website,
+      careersUrl: entry.company.careersUrl,
+      contactPageUrl: entry.company.contactPageUrl,
+      emailRoute: buildEmailRoute(entry.company),
+      phoneRoute: buildPhoneRoute(entry.company),
+      linkedinSearchUrl: toLinkedInJobSearchUrl(`${jobTitle} ${entry.company.name}`, preferences),
+    });
+    if (picked.length >= limit) break;
+  }
+  return picked;
+}
+
+function normalizeResumeText(text) {
+  return String(text || "")
+    .replace(/\r/g, "\n")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+}
+
+const MIN_RESUME_TEXT_LENGTH = 30;
+
+let tesseractLoadPromise = null;
+
+function ensureTesseractOnWeb() {
+  if (typeof window === "undefined") {
+    return Promise.reject(new Error("Image OCR is available on web mode."));
+  }
+  if (window.Tesseract?.recognize) return Promise.resolve(window.Tesseract);
+  if (tesseractLoadPromise) return tesseractLoadPromise;
+
+  tesseractLoadPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[data-tesseract-web="1"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve(window.Tesseract));
+      existing.addEventListener("error", () => reject(new Error("Could not load OCR engine.")));
+      return;
+    }
+
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    script.async = true;
+    script.dataset.tesseractWeb = "1";
+    script.onload = () => {
+      if (window.Tesseract?.recognize) resolve(window.Tesseract);
+      else reject(new Error("OCR engine loaded but not initialized."));
+    };
+    script.onerror = () => reject(new Error("Could not download OCR engine. Check your internet and retry."));
+    document.head.appendChild(script);
+  });
+
+  return tesseractLoadPromise;
+}
+
+async function extractImageTextWithWebOcr(file) {
+  const Tesseract = await ensureTesseractOnWeb();
+  const result = await Tesseract.recognize(file, "eng");
+  return String(result?.data?.text || "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function pickResumeFileFromWeb() {
+  return new Promise((resolve) => {
+    if (typeof document === "undefined") {
+      resolve(null);
+      return;
+    }
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".png,.jpg,.jpeg,.webp,.bmp,image/*";
+
+    let settled = false;
+    let focusTimer = null;
+
+    const onWindowFocus = () => {
+      // Some browsers do not emit change/cancel when user closes picker without selecting a file.
+      focusTimer = setTimeout(() => {
+        finish(input.files?.[0] || null);
+      }, 260);
+    };
+
+    const finish = (file) => {
+      if (settled) return;
+      settled = true;
+      if (typeof window !== "undefined") {
+        window.removeEventListener("focus", onWindowFocus);
+      }
+      if (focusTimer) clearTimeout(focusTimer);
+      input.onchange = null;
+      input.oncancel = null;
+      resolve(file || null);
+    };
+
+    input.onchange = () => finish(input.files?.[0] || null);
+    input.oncancel = () => finish(null);
+    if (typeof window !== "undefined") {
+      window.addEventListener("focus", onWindowFocus, { once: true });
+    }
+    input.click();
+  });
+}
+
+async function extractResumeTextFromFileOnWeb(file) {
+  const fileName = String(file?.name || "").toLowerCase();
+  const type = String(file?.type || "").toLowerCase();
+  const isImage =
+    type.startsWith("image/") || /\.(png|jpe?g|webp|bmp|gif)$/i.test(fileName);
+
+  if (isImage) {
+    return extractImageTextWithWebOcr(file);
+  }
+
+  throw new Error("Unsupported file type. Please choose a resume image (PNG/JPG/WebP).");
+}
+
+function extractResumeHighlights(text, maxItems = 4) {
+  const lines = String(text || "")
+    .split(/\n+/)
+    .map((line) => line.replace(/^[-*]\s*/, "").trim())
+    .filter(Boolean);
+  const actionRegex = /\b(built|developed|designed|implemented|deployed|improved|optimized|led|created|delivered|launched|achieved)\b/i;
+  const preferred = lines.filter((line) => actionRegex.test(line));
+  const source = preferred.length ? preferred : lines;
+  return source.slice(0, maxItems).map((line) => truncateText(line, 110));
+}
+
+function extractResumeYearsExperience(text) {
+  const matches = [...String(text || "").toLowerCase().matchAll(/(\d{1,2})\s*\+?\s*(?:years?|yrs?)/g)];
+  if (!matches.length) return 0;
+  return matches.reduce((max, match) => Math.max(max, Number(match[1]) || 0), 0);
+}
+
+function extractResumeContactInfo(text) {
+  const source = String(text || "");
+  const emailMatch = source.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  const email = emailMatch ? String(emailMatch[0]).trim() : "";
+
+  const phoneCandidates = source.match(/(?:\+?\d[\d\s().-]{8,}\d)/g) || [];
+  const normalizedPhones = phoneCandidates
+    .map((candidate) => String(candidate || "").trim())
+    .filter((candidate) => {
+      const digits = candidate.replace(/\D/g, "");
+      return digits.length >= 10 && digits.length <= 15;
+    })
+    .map((candidate) => candidate.replace(/\s+/g, " "));
+
+  return {
+    email,
+    phone: normalizedPhones[0] || "",
+  };
+}
+
+function detectResumeSkills(text) {
+  const normalized = String(text || "");
+  return RESUME_SKILL_PATTERNS.filter((entry) => entry.pattern.test(normalized)).map((entry) => entry.name);
+}
+
+function inferResumeRole(text, currentProfile) {
+  const source = String(text || "");
+  let best = { role: "", score: 0 };
+  RESUME_ROLE_PATTERNS.forEach((entry) => {
+    const score = entry.pattern.test(source) ? 1 : 0;
+    if (score > best.score) best = { role: entry.role, score };
+  });
+  if (best.role) return best.role;
+  return currentProfile?.targetRole?.trim() || "AI Engineer";
+}
+
+function inferResumeFocusArea(text, currentProfile) {
+  const source = String(text || "");
+  let best = { focus: "", score: 0 };
+  RESUME_FOCUS_PATTERNS.forEach((entry) => {
+    const score = entry.pattern.test(source) ? 1 : 0;
+    if (score > best.score) best = { focus: entry.focus, score };
+  });
+  if (best.focus) return best.focus;
+  return currentProfile?.focusArea || "LLM Apps";
+}
+
+function inferResumeLanguage(skills, currentProfile) {
+  const ordered = ["Python", "JavaScript", "TypeScript", "Java", "C++", "Go", "SQL"];
+  const found = ordered.find((language) => skills.includes(language));
+  return found || currentProfile?.primaryLanguage || "Python";
+}
+
+function inferResumeExperienceLevel(years, text, currentLevel) {
+  const lower = String(text || "").toLowerCase();
+  if (years >= 5) return "Advanced";
+  if (years >= 2) return "Intermediate";
+  if (/\b(career transition|switching careers|bootcamp|non-tech)\b/i.test(lower)) return "Career Switcher";
+  if (/\b(intern|fresher|entry level|student)\b/i.test(lower)) return "Beginner";
+  return currentLevel || "Beginner";
+}
+
+function getResumeDefaultsByLevel(level) {
+  if (level === "Advanced") return { timeline: "60", hoursPerWeek: "8" };
+  if (level === "Intermediate") return { timeline: "90", hoursPerWeek: "10" };
+  return { timeline: "180", hoursPerWeek: "12" };
+}
+
+function buildResumeInsights(resumeText, currentProfile) {
+  const normalized = normalizeResumeText(resumeText);
+  const words = normalized ? normalized.split(/\s+/).filter(Boolean).length : 0;
+  const yearsExperience = extractResumeYearsExperience(normalized);
+  const contact = extractResumeContactInfo(normalized);
+  const skills = detectResumeSkills(normalized);
+  const highlights = extractResumeHighlights(normalized, 4);
+  const inferredRole = inferResumeRole(normalized, currentProfile);
+  const inferredFocusArea = inferResumeFocusArea(normalized, currentProfile);
+  const inferredLanguage = inferResumeLanguage(skills, currentProfile);
+  const inferredExperienceLevel = inferResumeExperienceLevel(
+    yearsExperience,
+    normalized,
+    currentProfile?.experienceLevel
+  );
+  const defaults = getResumeDefaultsByLevel(inferredExperienceLevel);
+  const expectedTrack = getTrackConfig({ ...currentProfile, targetRole: inferredRole, focusArea: inferredFocusArea });
+  const expectedSkills = Array.from(new Set([...(expectedTrack.foundations || []), ...(expectedTrack.specialization || [])]));
+  const lowerResume = normalized.toLowerCase();
+  const gaps = expectedSkills
+    .filter((skill) => !lowerResume.includes(String(skill || "").toLowerCase()))
+    .slice(0, 5);
+  const strengths = skills.slice(0, 7);
+  const confidence = Math.max(
+    35,
+    Math.min(98, 35 + strengths.length * 7 + highlights.length * 6 + Math.min(20, yearsExperience * 3))
+  );
+  const summary = [
+    `Resume indicates a ${inferredExperienceLevel.toLowerCase()} profile targeting ${inferredRole}.`,
+    strengths.length ? `Detected strengths: ${strengths.slice(0, 4).join(", ")}.` : "Detected strengths are limited; add more concrete project details.",
+    gaps.length ? `Top gaps to close next: ${gaps.slice(0, 3).join(", ")}.` : "Core skill coverage looks strong for this track.",
+  ].join(" ");
+
+  return {
+    sourceSignature: hashString(normalized || "empty"),
+    analyzedAt: new Date().toISOString(),
+    words,
+    yearsExperience,
+    confidence,
+    inferredRole,
+    inferredFocusArea,
+    inferredLanguage,
+    inferredExperienceLevel,
+    recommendedTimeline: defaults.timeline,
+    recommendedHoursPerWeek: defaults.hoursPerWeek,
+    email: contact.email,
+    phone: contact.phone,
+    strengths,
+    highlights,
+    gaps,
+    summary,
+  };
+}
+
+function toLinkedInJobSearchUrl(query, preferences = DEFAULT_JOB_PREFERENCES) {
+  const location = getJobLocationLabel(preferences);
+  const locationParam = location ? `&location=${encodeURIComponent(location)}` : "";
+  return `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(query || "AI Engineer")}${locationParam}`;
+}
+
+function toIndeedJobSearchUrl(query, preferences = DEFAULT_JOB_PREFERENCES) {
+  const location = getJobLocationLabel(preferences);
+  const locationParam = location ? `&l=${encodeURIComponent(location)}` : "";
+  return `https://www.indeed.com/jobs?q=${encodeURIComponent(query || "AI Engineer")}${locationParam}`;
+}
+
+function getResumeJobSuggestions(resumeInsights, currentProfile, jobPreferences = DEFAULT_JOB_PREFERENCES) {
+  if (!resumeInsights) return [];
+
+  const normalizedPrefs = normalizeJobPreferences(jobPreferences);
+  const locationLabel = getJobLocationLabel(normalizedPrefs);
+  const locationBadge = locationLabel || "Any location";
+  const resumeSkills = new Set((resumeInsights.strengths || []).map((skill) => String(skill || "").toLowerCase()));
+  const focus = String(resumeInsights.inferredFocusArea || currentProfile?.focusArea || "").toLowerCase();
+  const role = String(resumeInsights.inferredRole || currentProfile?.targetRole || "").toLowerCase();
+  const years = Number(resumeInsights.yearsExperience || 0);
+
+  const scored = JOB_SUGGESTION_LIBRARY.map((job) => {
+    const matches = job.skillTags.filter((skill) => resumeSkills.has(String(skill || "").toLowerCase()));
+    const focusMatch = job.focusAreas.some((item) => String(item || "").toLowerCase() === focus);
+    const roleMatch = role.includes(job.title.toLowerCase().split(" ")[0]);
+    const experienceFit = years >= job.minYears;
+    const matchScore = Math.max(
+      40,
+      Math.min(
+        99,
+        42 + matches.length * 10 + (focusMatch ? 14 : 0) + (roleMatch ? 8 : 0) + (experienceFit ? 6 : -6)
+      )
+    );
+    const missing = job.skillTags.filter((skill) => !resumeSkills.has(String(skill || "").toLowerCase())).slice(0, 3);
+    const companies = getCompanyContactLeads(job.title, normalizedPrefs, 3);
+
+    return {
+      id: job.id,
+      title: job.title,
+      match: matchScore,
+      why: matches.length
+        ? `Matched skills: ${matches.slice(0, 4).join(", ")}`
+        : "Role fit is inferred from your overall profile and focus area.",
+      gap: missing.length ? `Build evidence for: ${missing.join(", ")}` : "You already cover most core signals for this role.",
+      location: locationBadge,
+      searchUrl: toLinkedInJobSearchUrl(job.searchKeywords, normalizedPrefs),
+      indeedUrl: toIndeedJobSearchUrl(job.searchKeywords, normalizedPrefs),
+      companies,
+      contactPlan: [
+        `Apply through official careers page for ${job.title} openings.`,
+        "Message recruiter or hiring manager on LinkedIn with a portfolio-based intro.",
+        "Follow up in 5-7 days with project proof and role-specific resume bullet points.",
+      ],
+    };
+  });
+
+  return scored
+    .sort((a, b) => b.match - a.match || a.title.localeCompare(b.title))
+    .slice(0, Math.min(10, JOB_SUGGESTION_LIBRARY.length));
+}
+
+function applyResumeInsightsToProfile(currentProfile, resumeInsights) {
+  if (!resumeInsights) return currentProfile;
+  const next = { ...currentProfile };
+
+  const roleLooksDefault = !next.targetRole || next.targetRole === DEFAULT_PROFILE.targetRole;
+  const focusLooksDefault = !next.focusArea || next.focusArea === DEFAULT_PROFILE.focusArea;
+  const languageLooksDefault = !next.primaryLanguage || next.primaryLanguage === DEFAULT_PROFILE.primaryLanguage;
+  const timelineLooksDefault = !next.timeline || next.timeline === DEFAULT_PROFILE.timeline;
+  const hoursLooksDefault = !next.hoursPerWeek || next.hoursPerWeek === DEFAULT_PROFILE.hoursPerWeek;
+
+  if (roleLooksDefault) next.targetRole = resumeInsights.inferredRole;
+  if (focusLooksDefault) next.focusArea = resumeInsights.inferredFocusArea;
+  if (languageLooksDefault) next.primaryLanguage = resumeInsights.inferredLanguage;
+  if (timelineLooksDefault) next.timeline = resumeInsights.recommendedTimeline;
+  if (hoursLooksDefault) next.hoursPerWeek = resumeInsights.recommendedHoursPerWeek;
+  next.experienceLevel = resumeInsights.inferredExperienceLevel || next.experienceLevel;
+
+  if (!String(next.background || "").trim() && resumeInsights.strengths?.length) {
+    next.background = `Resume strengths: ${resumeInsights.strengths.slice(0, 6).join(", ")}.`;
+  }
+
+  if (!String(next.goals || "").trim()) {
+    next.goals = `Become interview-ready for ${next.targetRole} roles with portfolio proof and measurable project outcomes.`;
+  }
+
+  return next;
+}
+
+function enhanceRoadmapWithResume(roadmap, resumeInsights, jobSuggestions = []) {
+  if (!roadmap || !resumeInsights) return roadmap;
+
+  const strengthsLine = resumeInsights.strengths?.length
+    ? `Leverage your existing strengths early: ${resumeInsights.strengths.slice(0, 4).join(", ")}.`
+    : "Map your previous work to this roadmap so each milestone has evidence from your resume.";
+  const gapLine = resumeInsights.gaps?.length
+    ? `Close these gaps as priority: ${resumeInsights.gaps.slice(0, 3).join(", ")}.`
+    : "You have strong coverage; focus on deeper project quality and measurable outcomes.";
+  const targetJobLine = jobSuggestions.length
+    ? `Apply to these target roles after milestone 3: ${jobSuggestions.slice(0, 3).map((job) => job.title).join(", ")}.`
+    : "Add at least 5 role-specific applications after your first two portfolio projects are polished.";
+
+  const milestones = (roadmap.milestones || []).map((milestone) => {
+    if (milestone.id === "foundations") {
+      return {
+        ...milestone,
+        tasks: [strengthsLine, gapLine, ...(milestone.tasks || [])].slice(0, 6),
+      };
+    }
+    if (milestone.id === "launch") {
+      return {
+        ...milestone,
+        tasks: [...(milestone.tasks || []), targetJobLine].slice(0, 6),
+      };
+    }
+    return milestone;
+  });
+
+  const resumeResources = jobSuggestions.slice(0, 3).map((job) => ({
+    name: `${job.title} roles (LinkedIn search)`,
+    type: "jobs",
+    url: job.searchUrl,
+    reason: `Use this search to benchmark required skills and tune your resume bullets.`,
+  }));
+
+  return {
+    ...roadmap,
+    summary: `${roadmap.summary} Resume signal: ${resumeInsights.summary}`,
+    milestones,
+    resources: [...resumeResources, ...(roadmap.resources || [])].slice(0, 10),
+    resumeInsights,
+    suggestedJobs: jobSuggestions,
+  };
 }
 
 function generateDemoRoadmap(currentProfile) {
@@ -746,33 +2287,66 @@ function upsertRoadmap(items, roadmap) {
   return [roadmap, ...items.filter((item) => item.id !== roadmap.id)].slice(0, 8);
 }
 
-function getDailyQuestion(roadmap, seed) {
-  const picked = pickFromBank(DAILY_QUESTION_BANK, seed) || DAILY_QUESTION_BANK[0];
-  if (!roadmap?.milestones?.length) return picked;
+function getRoadmapTaskContextPool(roadmap) {
+  if (!Array.isArray(roadmap?.milestones)) return [];
+  const pool = [];
+  roadmap.milestones.forEach((milestone) => {
+    const milestoneTitle = String(milestone?.title || "Roadmap task");
+    const tasks = Array.isArray(milestone?.tasks) ? milestone.tasks : [];
+    if (!tasks.length) {
+      pool.push(`${milestoneTitle} -> Complete one concrete deliverable`);
+      return;
+    }
+    tasks.slice(0, 3).forEach((task) => {
+      pool.push(`${milestoneTitle} -> "${String(task || "").trim()}"`);
+    });
+  });
+  return pool;
+}
 
-  const milestone = roadmap.milestones.find((m) => m?.tasks?.length) || roadmap.milestones[0];
-  const taskIndex = Math.max(0, seed % Math.max(1, milestone.tasks.length));
-  const task = milestone.tasks[taskIndex] || "Complete one roadmap task";
+function getDailyQuestionSet(roadmap, currentProfile, seed, count = 10) {
+  const requestedCount = Math.max(1, Number(count) || 1);
+  const includeDsa = profileNeedsDsaTraining(currentProfile);
+  const basePool = includeDsa
+    ? [...DAILY_DSA_QUESTION_BANK, ...DAILY_QUESTION_BANK]
+    : [...DAILY_QUESTION_BANK];
 
-  return {
-    ...picked,
-    prompt: `${picked.prompt}\n\nRoadmap context: ${milestone.title} → “${task}”`,
-  };
+  if (!basePool.length) return [];
+
+  const normalizedSeed = Math.abs(Number(seed) || 0);
+  const offset = normalizedSeed % basePool.length;
+  const rotated = [...basePool.slice(offset), ...basePool.slice(0, offset)];
+  const selected = rotated.slice(0, Math.min(requestedCount, rotated.length));
+  const contextPool = getRoadmapTaskContextPool(roadmap);
+
+  return selected.map((question, index) => {
+    const context = contextPool.length ? contextPool[(normalizedSeed + index) % contextPool.length] : "";
+    return {
+      ...question,
+      prompt: context ? `${question.prompt}\n\nRoadmap context: ${context}` : question.prompt,
+    };
+  });
+}
+
+function getDailyQuestion(roadmap, seed, currentProfile) {
+  const list = getDailyQuestionSet(roadmap, currentProfile, seed, 1);
+  return list[0] || DAILY_QUESTION_BANK[0];
 }
 
 function getTestSeries(roadmap, seed, difficulty = "Medium") {
   const count = 6;
   const questions = [];
   const bank = TEST_SERIES_MCQ_BANK[difficulty] || TEST_SERIES_MCQ_BANK.Medium;
+  const normalizedSeed = Number(seed) || 0;
 
   for (let i = 0; i < count; i += 1) {
-    const picked = pickFromBank(bank, seed + i * 13);
+    const picked = pickFromBank(bank, normalizedSeed + i * 13);
     if (picked && !questions.find((q) => q.id === picked.id)) questions.push(picked);
   }
 
   const milestones = Array.isArray(roadmap?.milestones) ? roadmap.milestones : [];
   const milestonePickCount = Math.min(4, milestones.length);
-  const offset = milestones.length ? Math.abs(seed) % milestones.length : 0;
+  const offset = milestones.length ? Math.abs(normalizedSeed) % milestones.length : 0;
   const pickedMilestones = milestonePickCount
     ? [...milestones.slice(offset), ...milestones.slice(0, offset)].slice(0, milestonePickCount)
     : [];
@@ -784,7 +2358,7 @@ function getTestSeries(roadmap, seed, difficulty = "Medium") {
         const bad1 = "Watched videos only";
         const bad2 = "Read notes only";
         const options = [deliverable, objective, bad1, bad2];
-        return {
+        const baseItem = {
           id: `milestone-${milestone.id}`,
           title: `${milestone.phase} Checkpoint`,
           topic: milestone.title,
@@ -794,19 +2368,23 @@ function getTestSeries(roadmap, seed, difficulty = "Medium") {
           explanation: "Completion should be proven by a deliverable you can demo or share, not only consumption.",
           index: index + 1,
         };
+        return randomizeMcqOptions(baseItem, normalizedSeed + hashString(baseItem.id));
       })
     : [];
 
-  const baseQuestions = questions.map((item, index) => ({
-    id: item.id,
-    title: "Skill Test",
-    topic: item.topic,
-    question: item.question,
-    options: item.options,
-    correctIndex: item.correctIndex,
-    explanation: item.explanation,
-    index: milestoneQuestions.length + index + 1,
-  }));
+  const baseQuestions = questions.map((item, index) => {
+    const baseItem = {
+      id: item.id,
+      title: "Skill Test",
+      topic: item.topic,
+      question: item.question,
+      options: item.options,
+      correctIndex: item.correctIndex,
+      explanation: item.explanation,
+      index: milestoneQuestions.length + index + 1,
+    };
+    return randomizeMcqOptions(baseItem, normalizedSeed + hashString(baseItem.id));
+  });
 
   return [...milestoneQuestions, ...baseQuestions].slice(0, Math.max(count, milestoneQuestions.length));
 }
@@ -864,6 +2442,194 @@ function getCareerPathSteps(roadmap) {
   });
 }
 
+function getTheoryNotesForMilestone(milestone, profile) {
+  const title = String(milestone?.title || "this milestone");
+  const focus = String(profile?.focusArea || "").toLowerCase();
+
+  if (focus.includes("llm")) {
+    return [
+      `Core idea: explain "${title}" in 3 bullets (what it is, when to use it, when it fails).`,
+      "Key concepts: tokens, context window, prompt structure, and grounding vs hallucination.",
+      "Safety checklist: input validation, prompt-injection awareness, and data privacy boundaries.",
+      "Retention: make 5 flashcards (Q/A) and review tomorrow.",
+    ];
+  }
+
+  if (focus.includes("data")) {
+    return [
+      `Core idea: explain "${title}" in 3 bullets (goal, inputs, outputs).`,
+      "Key concepts: data types, distributions, leakage, and train/validation/test splits.",
+      "Quality checklist: missing values, outliers, and a simple baseline metric.",
+      "Retention: make 5 flashcards (Q/A) and review tomorrow.",
+    ];
+  }
+
+  return [
+    `Core idea: explain "${title}" in 3 bullets (what, why, how).`,
+    "Key concepts: definitions, inputs/outputs, and common failure modes.",
+    "Quality checklist: what 'done' looks like and how you'd verify it works.",
+    "Retention: make 5 flashcards (Q/A) and review tomorrow.",
+  ];
+}
+
+function escapeHtml(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function buildLearningNotesHtml(roadmap, profile, videoRecommendations) {
+  const safeProfile = profile || {};
+  const safeRoadmap = roadmap || {};
+  const track = getTrackConfig(safeProfile);
+  const dateLabel = new Date().toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+
+  const role = safeProfile.targetRole || safeRoadmap.targetRole || "Career Track";
+  const focus = safeProfile.focusArea || safeRoadmap.focusArea || "AI";
+  const language = safeProfile.primaryLanguage || "N/A";
+  const hours = safeProfile.hoursPerWeek || safeRoadmap.weeklyHours || "10";
+  const timeline = safeProfile.timeline || safeRoadmap.timelineDays || "90";
+
+  const weekly = Array.isArray(safeRoadmap.weeklySystem) ? safeRoadmap.weeklySystem : [];
+  const resources = Array.isArray(safeRoadmap.resources) ? safeRoadmap.resources : [];
+  const milestones = Array.isArray(safeRoadmap.milestones) ? safeRoadmap.milestones : [];
+  const videos = Array.isArray(videoRecommendations) ? videoRecommendations : [];
+
+  const milestoneHtml = milestones
+    .map((m, idx) => {
+      const notes = getTheoryNotesForMilestone(m, safeProfile);
+      const tasks = Array.isArray(m.tasks) ? m.tasks.slice(0, 6) : [];
+      return `
+        <section class="card">
+          <div class="kicker">Stage ${idx + 1} • ${escapeHtml(m.phase || "")} • ${escapeHtml(m.duration || "")}</div>
+          <h2>${escapeHtml(m.title || `Milestone ${idx + 1}`)}</h2>
+          <p class="muted">${escapeHtml(m.objective || "")}</p>
+
+          ${tasks.length ? `<h3>Top Tasks</h3><ul>${tasks.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>` : ""}
+
+          <h3>Theory Notes (easy steps)</h3>
+          <ol>
+            ${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}
+          </ol>
+
+          ${m.deliverable ? `<div class="deliverable"><div class="label">Deliverable</div><div>${escapeHtml(m.deliverable)}</div></div>` : ""}
+        </section>
+      `;
+    })
+    .join("\n");
+
+  const weeklyHtml = weekly.length ? `<ol>${weekly.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ol>` : "<p class=\"muted\">No weekly system saved yet.</p>";
+
+  const resourcesHtml = resources.length
+    ? `<ul>${resources
+        .slice(0, 10)
+        .map((r) => {
+          const url = r.url ? String(r.url) : "";
+          return `<li><b>${escapeHtml(r.name || "Resource")}</b> — ${escapeHtml(r.reason || "")} ${
+            url ? `(<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>)` : ""
+          }</li>`;
+        })
+        .join("")}</ul>`
+    : "<p class=\"muted\">No resources saved yet.</p>";
+
+  const videosHtml = videos.length
+    ? `<ul>${videos
+        .slice(0, 8)
+        .map((v) => `<li><b>${escapeHtml(v.name || "Video")}</b> — ${escapeHtml(v.reason || "")} (<a href="${escapeHtml(v.url)}">${escapeHtml(v.url)}</a>)</li>`)
+        .join("")}</ul>`
+    : "<p class=\"muted\">Select a target role to unlock recommended videos.</p>";
+
+  return `
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${escapeHtml(role)} Learning Notes</title>
+    <style>
+      body { font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; padding: 24px; background: #0b1220; color: #eaf1ff; }
+      .header { display:flex; justify-content:space-between; gap:16px; align-items:flex-start; margin-bottom: 18px; }
+      .title { font-size: 24px; font-weight: 900; margin: 0; }
+      .sub { color:#9bb0d6; margin-top: 6px; line-height: 1.4; }
+      .meta { text-align:right; color:#9bb0d6; font-size: 12px; }
+      .pillrow { margin-top: 10px; display:flex; flex-wrap:wrap; gap:8px; }
+      .pill { display:inline-block; border:1px solid #1a2d57; background:#0f182c; padding:6px 10px; border-radius:999px; font-size: 12px; color:#cfe0ff; }
+      .grid { display:grid; grid-template-columns: 1fr; gap: 14px; }
+      .card { border:1px solid #16294d; background: rgba(15,24,44,0.82); border-radius: 14px; padding: 16px; }
+      h2 { margin: 8px 0 6px; font-size: 18px; }
+      h3 { margin: 14px 0 8px; font-size: 13px; color:#bcd7f7; text-transform: uppercase; letter-spacing: 0.08em; }
+      ul, ol { margin: 8px 0 0 18px; padding: 0; }
+      li { margin: 6px 0; line-height: 1.5; color:#dbe8fb; }
+      .muted { color:#9bb0d6; }
+      .kicker { color:#77a7ff; font-weight:800; font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+      .deliverable { margin-top: 12px; padding: 12px; border-radius: 12px; background: rgba(11,19,35,0.9); border:1px dashed #1d2a48; }
+      .label { font-weight: 900; color:#bcd7f7; margin-bottom: 6px; }
+      .twocol { display:grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      @media print { body { background: #ffffff; color:#0b1220; } .card { background:#ffffff; } a { color:#0b4aa6; } }
+      @media (max-width: 860px) { .twocol { grid-template-columns: 1fr; } .meta { text-align:left; } .header { flex-direction:column; } }
+    </style>
+  </head>
+  <body>
+    <div class="header">
+      <div>
+        <h1 class="title">${escapeHtml(role)} — Learning Notes</h1>
+        <div class="sub">Easy-to-follow notes + milestone checklist tailored to your target. Print to PDF to save.</div>
+        <div class="pillrow">
+          <span class="pill">Focus: ${escapeHtml(focus)}</span>
+          <span class="pill">Language: ${escapeHtml(language)}</span>
+          <span class="pill">Timeline: ${escapeHtml(timeline)} days</span>
+          <span class="pill">Hours/week: ${escapeHtml(hours)}</span>
+        </div>
+      </div>
+      <div class="meta">
+        <div>${escapeHtml(dateLabel)}</div>
+        <div>${escapeHtml(safeProfile.name || "")}</div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <section class="card">
+        <div class="kicker">Track Plan</div>
+        <h2>${escapeHtml(track.roleHeadline || "Your track")}</h2>
+        <div class="twocol">
+          <div>
+            <h3>Foundations</h3>
+            <ul>${(track.foundations || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>
+          </div>
+          <div>
+            <h3>Specialization</h3>
+            <ul>${(track.specialization || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>
+          </div>
+        </div>
+        <h3>Portfolio Ideas</h3>
+        <ul>${(track.projects || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>
+      </section>
+
+      <section class="card">
+        <div class="kicker">Weekly System</div>
+        ${weeklyHtml}
+      </section>
+
+      <section class="card">
+        <div class="kicker">Best Videos</div>
+        ${videosHtml}
+      </section>
+
+      <section class="card">
+        <div class="kicker">Resources</div>
+        ${resourcesHtml}
+      </section>
+
+      ${milestoneHtml}
+    </div>
+  </body>
+</html>
+  `.trim();
+}
+
 export default function App() {
   const { width, height } = useWindowDimensions();
   const [authLoading, setAuthLoading] = useState(true);
@@ -886,7 +2652,7 @@ export default function App() {
   const [compilerShowInput, setCompilerShowInput] = useState(false);
   const [compilerMaximized, setCompilerMaximized] = useState(false);
   const [dailyAnswers, setDailyAnswers] = useState({});
-  const [dailyAnswerDraft, setDailyAnswerDraft] = useState("");
+  const [dailyAnswerDrafts, setDailyAnswerDrafts] = useState({});
   const [dailyQuestionSeed, setDailyQuestionSeed] = useState(0);
   const [testSeed, setTestSeed] = useState(0);
   const [learningStats, setLearningStats] = useState({ videosOpened: 0 });
@@ -902,9 +2668,27 @@ export default function App() {
   const [testPhase, setTestPhase] = useState("setup"); // setup | in_progress | finished
   const [testMcqAnswers, setTestMcqAnswers] = useState({});
   const [testReveal, setTestReveal] = useState(false);
+  const [resumeText, setResumeText] = useState("");
+  const [resumeInsights, setResumeInsights] = useState(null);
+  const [resumeJobs, setResumeJobs] = useState([]);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeBusyAction, setResumeBusyAction] = useState("");
+  const [resumeSource, setResumeSource] = useState("");
+  const [jobCountry, setJobCountry] = useState(DEFAULT_JOB_PREFERENCES.country);
+  const [jobState, setJobState] = useState(DEFAULT_JOB_PREFERENCES.state);
+
+  function smoothLayout() {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  }
 
   useEffect(() => {
     bootstrap();
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
+      UIManager.setLayoutAnimationEnabledExperimental(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -966,7 +2750,7 @@ export default function App() {
   const levelProgress = Math.min(100, Math.round((totalXp / nextLevelXp) * 100));
   const todayKey = getLocalDateKey();
   const dailySeed = hashString(`${authUser?.id || "guest"}:${todayKey}:${completion.percent}`);
-  const dailyQuestion = getDailyQuestion(currentRoadmap, dailyQuestionSeed || dailySeed);
+  const dailyQuestions = getDailyQuestionSet(currentRoadmap, profile, dailyQuestionSeed || dailySeed, 10);
   const testSeries = getTestSeries(currentRoadmap, testSeed || dailySeed, testDifficulty);
   const testAnsweredCount = Object.keys(testMcqAnswers || {}).length;
   const testCorrectCount = testSeries.reduce((sum, item) => {
@@ -976,13 +2760,38 @@ export default function App() {
   const testTotalCount = Math.max(1, testSeries.length);
   const testPercent = Math.round((testCorrectCount / testTotalCount) * 100);
   const testIsComplete = testSeries.length > 0 && testAnsweredCount >= testSeries.length;
+  const testReview = useMemo(() => {
+    const wrong = [];
+    const missed = [];
+    for (const item of testSeries) {
+      const picked = testMcqAnswers?.[item.id];
+      if (picked == null) {
+        missed.push(item);
+        continue;
+      }
+      if (picked !== item.correctIndex) wrong.push(item);
+    }
+    const topics = Array.from(new Set([...wrong, ...missed].map((q) => String(q.topic || "General")))).slice(0, 6);
+    return { wrong, missed, topics };
+  }, [testSeries, testMcqAnswers]);
   const milestoneProgressData = getMilestoneProgress(currentRoadmap);
   const nextTask = getNextTask(currentRoadmap);
   const careerPathSteps = getCareerPathSteps(currentRoadmap);
   const loginMeta = useMemo(() => getLoginStreak(authUser?.loginDays), [authUser?.loginDays]);
   const isRoadmapNav = activeNav === "roadmap";
+  const isJobsNav = activeNav === "jobs";
+  const isDsaLearningNav = activeNav === "dsaLearning";
+  const dsaProfileSnapshot = useMemo(
+    () => ({ ...profile, focusArea: "DSA & Interview Prep" }),
+    [profile]
+  );
+  const dsaTrack = useMemo(() => getTrackConfig(dsaProfileSnapshot), [dsaProfileSnapshot]);
+  const dsaVideoResources = YOUTUBE_RECOMMENDATIONS["DSA & Interview Prep"] || [];
+  const dsaNeedsSignal = profileNeedsDsaTraining(profile);
+  const todayDailyEntry = normalizeDailyEntry(dailyAnswers?.[todayKey]);
+  const answeredTodayCount = getAnsweredCountFromDailyEntry(todayDailyEntry);
   const dailyAnswerCount = useMemo(
-    () => Object.values(dailyAnswers || {}).filter((entry) => entry?.answer?.trim()).length,
+    () => Object.values(dailyAnswers || {}).reduce((sum, entry) => sum + getAnsweredCountFromDailyEntry(entry), 0),
     [dailyAnswers]
   );
   const activityWindow = useMemo(() => {
@@ -994,7 +2803,7 @@ export default function App() {
       const key = getLocalDateKey(date);
       const label = String(date.getDate());
       const tasks = Number(progressHistory?.[key]?.tasksDone || 0);
-      const answered = Boolean(dailyAnswers?.[key]?.answer?.trim());
+      const answered = getAnsweredCountFromDailyEntry(dailyAnswers?.[key]) > 0;
       const loggedIn = loginDays.has(key);
       days.push({ key, label, tasks, answered, loggedIn });
     }
@@ -1012,15 +2821,23 @@ export default function App() {
     },
     roadmap: {
       title: "My Roadmap",
-      subtitle: "Track milestones, deliverables, and portfolio progress in one place.",
+      subtitle: "Track milestones, deliverables, portfolio progress, and project outcomes in one place.",
+    },
+    jobs: {
+      title: "Jobs Hub",
+      subtitle: "Analyze resume, shortlist jobs, and organize company contact routes from one dedicated workspace.",
     },
     learningPath: {
       title: "Learning Path",
       subtitle: "See the sequence of milestones, habits, and resources mapped to your plan.",
     },
+    dsaLearning: {
+      title: "DSA Learning",
+      subtitle: "Practice data structures and algorithms with a dedicated interview-focused plan.",
+    },
     dailyQuestion: {
       title: "Daily Question",
-      subtitle: "Use one focused prompt each day to sharpen your interview and product thinking.",
+      subtitle: "Practice 10 focused questions daily, personalized to your goals, roadmap, and interview needs.",
     },
     testSeries: {
       title: "Test Series",
@@ -1049,12 +2866,15 @@ export default function App() {
     if (testPhase !== "in_progress") return;
     if (!testIsComplete) return;
     finalizeTestTimer();
+    setTestReveal(true);
     setTestPhase("finished");
   }, [activeNav, testIsComplete, testPhase]);
   const activeMeta = pageMeta[activeNav] || pageMeta.dashboard;
   const targetRoleChoice = TARGET_ROLES.includes(profile.targetRole) ? profile.targetRole : "Other";
   const compilerFileName = COMPILER_FILE_BY_LANGUAGE[compilerLanguage] || "main.txt";
   const videoRecommendations = useMemo(() => getVideoRecommendations(currentRoadmap, profile), [currentRoadmap, profile]);
+  const activeVideoRole = (currentRoadmap?.targetRole || currentRoadmap?.profile?.targetRole || profile.targetRole || "").trim();
+  const preferredJobLocation = getJobLocationLabel({ country: jobCountry, state: jobState }) || "Any location";
 
   async function loadUsers() {
     const raw = await Storage.getItem(STORAGE_KEYS.users);
@@ -1100,6 +2920,7 @@ export default function App() {
       storedCoach,
       storedHistory,
       storedCompiler,
+      storedResumePack,
     ] =
       await Promise.all([
         Storage.getItem(userScopedKey(STORAGE_KEYS.profile, userId)),
@@ -1112,6 +2933,7 @@ export default function App() {
         Storage.getItem(userScopedKey(STORAGE_KEYS.roadmapCoach, userId)),
         Storage.getItem(userScopedKey(STORAGE_KEYS.progressHistory, userId)),
         Storage.getItem(userScopedKey(STORAGE_KEYS.compilerPrefs, userId)),
+        Storage.getItem(userScopedKey(STORAGE_KEYS.resumePack, userId)),
       ]);
 
     const nextProfile = storedProfile
@@ -1141,8 +2963,35 @@ export default function App() {
       }
     }
 
+    if (storedResumePack) {
+      const parsedResume = JSON.parse(storedResumePack);
+      if (parsedResume && typeof parsedResume === "object") {
+        const parsedPrefs = normalizeJobPreferences(parsedResume.jobPrefs);
+        setResumeText(typeof parsedResume.text === "string" ? parsedResume.text : "");
+        setResumeInsights(parsedResume.insights && typeof parsedResume.insights === "object" ? parsedResume.insights : null);
+        setResumeJobs(Array.isArray(parsedResume.jobs) ? parsedResume.jobs : []);
+        setResumeSource(typeof parsedResume.source === "string" ? parsedResume.source : "");
+        setJobCountry(parsedPrefs.country);
+        setJobState(parsedPrefs.state);
+      } else {
+        setResumeText("");
+        setResumeInsights(null);
+        setResumeJobs([]);
+        setResumeSource("");
+        setJobCountry(DEFAULT_JOB_PREFERENCES.country);
+        setJobState(DEFAULT_JOB_PREFERENCES.state);
+      }
+    } else {
+      setResumeText("");
+      setResumeInsights(null);
+      setResumeJobs([]);
+      setResumeSource("");
+      setJobCountry(DEFAULT_JOB_PREFERENCES.country);
+      setJobState(DEFAULT_JOB_PREFERENCES.state);
+    }
+
     const todayEntry = parsedDaily?.[getLocalDateKey()];
-    setDailyAnswerDraft(todayEntry?.answer || "");
+    setDailyAnswerDrafts(getDraftMapFromDailyEntry(todayEntry));
     setDailyQuestionSeed(0);
   }
 
@@ -1158,11 +3007,18 @@ export default function App() {
         setSavedRoadmaps([]);
         setActiveNav("dashboard");
         setDailyAnswers({});
+        setDailyAnswerDrafts({});
         setTestSeed(0);
         setLearningStats({ videosOpened: 0 });
         setProgressHistory({});
         setCompilerLanguage("JavaScript");
         setCompilerCode(COMPILER_TEMPLATES.JavaScript);
+        setResumeText("");
+        setResumeInsights(null);
+        setResumeJobs([]);
+        setResumeSource("");
+        setJobCountry(DEFAULT_JOB_PREFERENCES.country);
+        setJobState(DEFAULT_JOB_PREFERENCES.state);
         return;
       }
 
@@ -1187,6 +3043,12 @@ export default function App() {
 
   function updateProfile(key, value) {
     setProfile((current) => ({ ...current, [key]: value }));
+  }
+
+  async function setDsaAsPrimaryTrack() {
+    const nextProfile = { ...profile, focusArea: "DSA & Interview Prep" };
+    setProfile(nextProfile);
+    await persistProfile(nextProfile);
   }
 
   async function persistProfile(nextProfile) {
@@ -1248,6 +3110,12 @@ export default function App() {
     const userId = authUser?.id;
     if (!userId) return;
     await Storage.setItem(userScopedKey(STORAGE_KEYS.compilerPrefs, userId), JSON.stringify(nextPrefs));
+  }
+
+  async function persistResumePack(nextPack) {
+    const userId = authUser?.id;
+    if (!userId) return;
+    await Storage.setItem(userScopedKey(STORAGE_KEYS.resumePack, userId), JSON.stringify(nextPack));
   }
 
   async function persistCoach(nextMessages) {
@@ -1315,6 +3183,13 @@ export default function App() {
     setTestPhase("in_progress");
   }
 
+  function finishTestAttempt() {
+    if (testPhase !== "in_progress") return;
+    finalizeTestTimer();
+    setTestReveal(true);
+    setTestPhase("finished");
+  }
+
   useEffect(() => {
     // Changing difficulty should reset the current attempt.
     resetTestAttempt("setup");
@@ -1329,17 +3204,40 @@ export default function App() {
   function refreshDailyQuestion() {
     const jitter = Math.floor(Math.random() * 1000000);
     setDailyQuestionSeed(Date.now() + jitter);
-    setDailyAnswerDraft("");
+    setDailyAnswerDrafts({});
   }
 
-  async function saveDailyAnswer() {
+  async function saveDailyAnswer(question) {
+    const questionId = String(question?.id || "").trim();
+    if (!questionId) return;
+
     const dateKey = getLocalDateKey();
+    const draft = String(dailyAnswerDrafts?.[questionId] || "");
+    const trimmed = draft.trim();
+    if (!trimmed) {
+      setError("Write an answer first.");
+      return;
+    }
+
+    const evaluation = evaluateDailyAnswer(questionId, trimmed);
+    const existing = normalizeDailyEntry(dailyAnswers?.[dateKey]);
+    const todayQuestionIds = dailyQuestions.map((item) => item.id).filter(Boolean);
     const nextDaily = {
       ...dailyAnswers,
       [dateKey]: {
-        questionId: dailyQuestion.id,
-        answer: dailyAnswerDraft.trim(),
-        savedAt: new Date().toISOString(),
+        questionIds: Array.from(new Set([...(existing.questionIds || []), ...todayQuestionIds])),
+        items: {
+          ...(existing.items || {}),
+          [questionId]: {
+            answer: trimmed,
+            isCorrect: evaluation.isCorrect,
+            score: evaluation.score,
+            total: evaluation.total,
+            missingLabels: evaluation.missingLabels,
+            savedAt: new Date().toISOString(),
+          },
+        },
+        updatedAt: new Date().toISOString(),
       },
     };
     await persistDaily(nextDaily);
@@ -1362,6 +3260,62 @@ export default function App() {
       await persistLearningStats({ ...learningStats, videosOpened: (learningStats.videosOpened || 0) + 1 });
     } catch {
       setError("Could not open that link.");
+    }
+  }
+
+  async function openExternalLink(url) {
+    if (!url) return;
+    try {
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        window.open(url, "_blank", "noopener,noreferrer");
+        return;
+      }
+      const canOpen = await Linking.canOpenURL(url);
+      if (!canOpen) {
+        setError("Could not open that contact link on this device.");
+        return;
+      }
+      await Linking.openURL(url);
+    } catch {
+      setError("Could not open that contact link.");
+    }
+  }
+
+  async function exportLearningNotesPdf() {
+    if (!profile?.targetRole?.trim()) {
+      setError("Select your target role first (Dashboard). Then export your notes.");
+      return;
+    }
+    if (!currentRoadmap?.milestones?.length) {
+      setError("Generate a roadmap first, then export notes.");
+      return;
+    }
+
+    try {
+      const html = buildLearningNotesHtml(currentRoadmap, currentRoadmap.profile || profile, videoRecommendations);
+      if (Platform.OS === "web" && typeof window !== "undefined") {
+        const w = window.open("", "_blank", "noopener,noreferrer");
+        if (!w) {
+          setError("Popup blocked. Allow popups to export your PDF.");
+          return;
+        }
+        w.document.open();
+        w.document.write(html);
+        w.document.close();
+        setTimeout(() => {
+          try {
+            w.focus();
+            w.print();
+          } catch {
+            // no-op
+          }
+        }, 400);
+        return;
+      }
+
+      setError("PDF export is available on web for now. Open the app in a browser and use Export Notes PDF.");
+    } catch {
+      setError("Could not export notes. Try again.");
     }
   }
 
@@ -1443,6 +3397,141 @@ export default function App() {
     await persistCoach(withReply);
   }
 
+  async function persistResumeSnapshot(snapshot) {
+    await persistResumePack({
+      text: snapshot?.text ?? resumeText,
+      insights: snapshot?.insights ?? resumeInsights,
+      jobs: snapshot?.jobs ?? resumeJobs,
+      source: snapshot?.source ?? resumeSource,
+      jobPrefs: normalizeJobPreferences(snapshot?.jobPrefs ?? { country: jobCountry, state: jobState }),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  async function refreshResumeJobsByLocation(preferences = {}) {
+    const normalizedPrefs = normalizeJobPreferences({
+      country: preferences.country ?? jobCountry,
+      state: preferences.state ?? jobState,
+    });
+    setJobCountry(normalizedPrefs.country);
+    setJobState(normalizedPrefs.state);
+
+    if (!resumeInsights) {
+      await persistResumeSnapshot({ jobPrefs: normalizedPrefs });
+      return;
+    }
+
+    const jobs = getResumeJobSuggestions(resumeInsights, profile, normalizedPrefs);
+    smoothLayout();
+    setResumeJobs(jobs);
+    await persistResumeSnapshot({ jobs, jobPrefs: normalizedPrefs });
+  }
+
+  async function applyResumeAnalysisResult(normalizedText, sourceLabel = "Manual paste") {
+    const jobPrefs = normalizeJobPreferences({ country: jobCountry, state: jobState });
+    const insights = buildResumeInsights(normalizedText, profile);
+    const jobs = getResumeJobSuggestions(insights, profile, jobPrefs);
+    const nextProfile = applyResumeInsightsToProfile(profile, insights);
+
+    smoothLayout();
+    setResumeText(normalizedText);
+    setResumeInsights(insights);
+    setResumeJobs(jobs);
+    setResumeSource(sourceLabel);
+    setProfile(nextProfile);
+
+    await persistProfile(nextProfile);
+    await persistResumeSnapshot({
+      text: normalizedText,
+      insights,
+      jobs,
+      source: sourceLabel,
+      jobPrefs,
+    });
+
+    return { insights, jobs, nextProfile };
+  }
+
+  async function analyzeResume() {
+    const normalized = normalizeResumeText(resumeText);
+    if (normalized.length < MIN_RESUME_TEXT_LENGTH) {
+      setError("Add more resume text before analysis (at least a few lines with skills and experience).");
+      return null;
+    }
+
+    setResumeBusy(true);
+    setResumeBusyAction("analyze");
+    setError("");
+    try {
+      return await applyResumeAnalysisResult(normalized, resumeSource || "Manual paste");
+    } catch (analysisError) {
+      const message = analysisError?.message ? String(analysisError.message) : "Could not analyze resume.";
+      setError(message);
+      return null;
+    } finally {
+      setResumeBusyAction("");
+      setResumeBusy(false);
+    }
+  }
+
+  async function importResumeFromFile() {
+    if (Platform.OS !== "web" || typeof document === "undefined") {
+      setError("Resume image import is available in web mode. In Expo Go mobile, paste resume text for now.");
+      return;
+    }
+
+    setResumeBusy(true);
+    setResumeBusyAction("import");
+    setError("");
+    try {
+      const file = await pickResumeFileFromWeb();
+      if (!file) return;
+
+      const extracted = normalizeResumeText(await extractResumeTextFromFileOnWeb(file));
+      if (!extracted.length) {
+        setError(
+          `Could not extract enough text from "${file.name}". Use a clearer resume image with readable text.`
+        );
+        return;
+      }
+
+      const sourceLabel = file.name || "Imported file";
+      smoothLayout();
+      setResumeText(extracted);
+      setResumeSource(sourceLabel);
+      setResumeInsights(null);
+      setResumeJobs([]);
+      await persistResumeSnapshot({
+        text: extracted,
+        source: sourceLabel,
+        insights: null,
+        jobs: [],
+      });
+    } catch (importError) {
+      const message =
+        importError?.message ? String(importError.message) : "Could not import resume file. Try another file.";
+      setError(message);
+    } finally {
+      setResumeBusyAction("");
+      setResumeBusy(false);
+    }
+  }
+
+  async function clearResumeData() {
+    smoothLayout();
+    setResumeText("");
+    setResumeInsights(null);
+    setResumeJobs([]);
+    setResumeSource("");
+    await persistResumeSnapshot({
+      text: "",
+      insights: null,
+      jobs: [],
+      source: "",
+      jobPrefs: { country: jobCountry, state: jobState },
+    });
+  }
+
   async function login(email, password) {
     setAuthError("");
     const normalizedEmail = (email || "").trim().toLowerCase();
@@ -1513,11 +3602,17 @@ export default function App() {
     setSavedRoadmaps([]);
     setActiveNav("dashboard");
     setDailyAnswers({});
-    setDailyAnswerDraft("");
+    setDailyAnswerDrafts({});
     setTestSeed(0);
     setLearningStats({ videosOpened: 0 });
     setCoachMessages([]);
     setCoachDraft("");
+    setResumeText("");
+    setResumeInsights(null);
+    setResumeJobs([]);
+    setResumeSource("");
+    setJobCountry(DEFAULT_JOB_PREFERENCES.country);
+    setJobState(DEFAULT_JOB_PREFERENCES.state);
   }
 
   async function generateRoadmap() {
@@ -1530,9 +3625,43 @@ export default function App() {
     setError("");
 
     try {
-      await persistProfile(profile);
-      const roadmap = generateDemoRoadmap(profile);
-      const prepared = prepareRoadmap(roadmap, profile);
+      const jobPrefs = normalizeJobPreferences({ country: jobCountry, state: jobState });
+      let effectiveProfile = profile;
+      let effectiveInsights = resumeInsights;
+      let effectiveJobs = resumeJobs;
+
+      const normalizedResume = normalizeResumeText(resumeText);
+      if (normalizedResume.length >= MIN_RESUME_TEXT_LENGTH) {
+        const signature = hashString(normalizedResume);
+        const needsFreshAnalysis = !effectiveInsights || Number(effectiveInsights.sourceSignature) !== signature;
+        if (needsFreshAnalysis) {
+          effectiveInsights = buildResumeInsights(normalizedResume, profile);
+          smoothLayout();
+          setResumeInsights(effectiveInsights);
+          if (!resumeSource) setResumeSource("Manual paste");
+        }
+
+        effectiveProfile = applyResumeInsightsToProfile(profile, effectiveInsights);
+        setProfile(effectiveProfile);
+        effectiveJobs = getResumeJobSuggestions(effectiveInsights, effectiveProfile, jobPrefs);
+        setResumeJobs(effectiveJobs);
+        await persistResumeSnapshot({
+          text: normalizedResume,
+          insights: effectiveInsights,
+          jobs: effectiveJobs,
+          source: resumeSource || "Manual paste",
+          jobPrefs,
+        });
+      }
+
+      await persistProfile(effectiveProfile);
+      const roadmap = enhanceRoadmapWithResume(
+        generateDemoRoadmap(effectiveProfile),
+        effectiveInsights,
+        effectiveJobs
+      );
+      const prepared = prepareRoadmap(roadmap, effectiveProfile);
+      smoothLayout();
       await persistCurrent(prepared);
       await persistSaved(upsertRoadmap(savedRoadmaps, prepared));
     } catch (requestError) {
@@ -1573,8 +3702,16 @@ export default function App() {
   async function openSavedRoadmap(id) {
     const found = savedRoadmaps.find((item) => item.id === id);
     if (!found) return;
+    smoothLayout();
     await persistCurrent(found);
     await persistActiveNav("roadmap");
+  }
+
+  async function selectRoadmapForVideoResources(id) {
+    const found = savedRoadmaps.find((item) => item.id === id);
+    if (!found) return;
+    smoothLayout();
+    await persistCurrent(found);
   }
 
   async function deleteSavedRoadmap(id) {
@@ -1661,6 +3798,13 @@ export default function App() {
           fontSize: compilerFontSize,
         },
         coachMessages,
+        resume: {
+          text: resumeText,
+          insights: resumeInsights,
+          jobs: resumeJobs,
+          source: resumeSource,
+          jobPrefs: normalizeJobPreferences({ country: jobCountry, state: jobState }),
+        },
       },
     };
 
@@ -1684,15 +3828,22 @@ export default function App() {
   }
 
   async function handleNavPress(nextNav) {
+    smoothLayout();
     setMobileMenuOpen(false);
     if (nextNav !== "codeCompiler") setCompilerMaximized(false);
     await persistActiveNav(nextNav);
   }
 
+  function clearCompilerInputAndOutput() {
+    setCompilerCode("");
+    setCompilerStdin("");
+    setCompilerOutput("");
+  }
+
   function loadCompilerTemplate(language) {
     setCompilerLanguage(language);
     setCompilerCode(COMPILER_TEMPLATES[language]);
-    setCompilerOutput("// Template loaded. Press Run.");
+    clearCompilerInputAndOutput();
   }
 
   async function runCompiler() {
@@ -1727,40 +3878,77 @@ export default function App() {
 
         const payload = {
           language: pistonLanguage,
+          filename: compilerFileName,
           version: "*",
           code: compilerCode,
+          stdin: compilerStdin,
         };
 
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 20000);
+        const timeout = setTimeout(() => controller.abort(), 300000);
         let response;
+        let endpointUsed = COMPILER_PROXY_CANDIDATES[0] || COMPILER_PROXY_URL;
+        let lastFetchError = null;
         try {
-          response = await fetch(COMPILER_PROXY_URL, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(payload),
-            signal: controller.signal,
-          });
+          for (const candidate of COMPILER_PROXY_CANDIDATES) {
+            endpointUsed = candidate;
+            try {
+              response = await fetch(candidate, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                },
+                body: JSON.stringify(payload),
+                signal: controller.signal,
+              });
+              break;
+            } catch (fetchError) {
+              lastFetchError = fetchError;
+            }
+          }
         } finally {
           clearTimeout(timeout);
+        }
+        if (!response) {
+          const error = lastFetchError || new Error("Failed to reach compiler proxy.");
+          error.compilerEndpointsTried = COMPILER_PROXY_CANDIDATES;
+          throw error;
         }
 
         const text = await response.text();
         if (!response.ok) {
+          let parsedError = null;
+          try {
+            parsedError = JSON.parse(text);
+          } catch {
+            parsedError = null;
+          }
+          const responseMessage =
+            (parsedError && typeof parsedError.message === "string" && parsedError.message) ||
+            (parsedError && typeof parsedError.error === "string" && parsedError.error) ||
+            text.slice(0, 2500);
+          const responseDetails =
+            parsedError && typeof parsedError.details === "string" ? `Details: ${parsedError.details}` : "";
+          const responseHint =
+            parsedError && typeof parsedError.hint === "string" ? `Hint: ${parsedError.hint}` : "";
           const authHint =
             response.status === 401 || response.status === 403
               ? "\n\nTip: check your backend proxy / Piston config."
+              : "";
+          const runtimeHint =
+            text.toLowerCase().includes("runtime is unknown")
+              ? "\n\nTip: the selected language runtime is not installed in Piston yet."
               : "";
           setCompilerOutput(
             [
               `Remote compiler error (${response.status}).`,
               "",
-              `Endpoint: ${COMPILER_PROXY_URL}`,
+              `Endpoint: ${endpointUsed}`,
               "",
               "Response:",
-              text.slice(0, 2500) + authHint,
+              responseMessage + authHint + runtimeHint,
+              responseDetails,
+              responseHint,
             ].join("\n")
           );
           return;
@@ -1782,9 +3970,31 @@ export default function App() {
     } catch (runError) {
       const message = runError?.message ? String(runError.message) : String(runError);
       const stack = runError?.stack ? String(runError.stack) : "";
+      const lower = message.toLowerCase();
+      const triedEndpoints = Array.isArray(runError?.compilerEndpointsTried)
+        ? runError.compilerEndpointsTried
+        : COMPILER_PROXY_CANDIDATES;
+      if (lower.includes("failed to fetch") || lower.includes("network request failed")) {
+        setCompilerOutput(
+          [
+            "Cannot reach compiler proxy.",
+            "",
+            "Start one of these:",
+            "1) npm run backend",
+            "2) npm run docker:compiler:up",
+            "",
+            "Then verify:",
+            COMPILER_PROXY_HEALTH_URL,
+            "",
+            "Tried endpoints:",
+            ...triedEndpoints,
+          ].join("\n")
+        );
+        return;
+      }
       const extra =
-        message.toLowerCase().includes("abort") || message.toLowerCase().includes("aborted")
-          ? "\n\nTip: Remote runner needs internet. If it keeps timing out, retry in a moment."
+        lower.includes("abort") || lower.includes("aborted")
+          ? "\n\nTip: First run can take longer while runtimes install. Retry once, or check backend logs."
           : "";
       setCompilerOutput(["Error:", message + extra, stack ? `\nStack:\n${stack}` : ""].join("\n").trim());
     } finally {
@@ -1817,10 +4027,15 @@ export default function App() {
     return (
       <SafeAreaView style={styles.safeArea}>
         <StatusBar barStyle="light-content" />
-        <View style={[styles.screen, { justifyContent: "center", alignItems: "center" }]}>
-          <ActivityIndicator color="#63d2ff" />
-          <Text style={[styles.muted, { marginTop: 12 }]}>Loading...</Text>
-        </View>
+        <ImageBackground source={BACKGROUND_IMAGE} style={styles.background} resizeMode="cover">
+          <View style={styles.backgroundOverlay} />
+          <View style={styles.backgroundContent}>
+            <View style={[styles.screen, { justifyContent: "center", alignItems: "center" }]}>
+              <ActivityIndicator color="#63d2ff" />
+              <Text style={[styles.muted, { marginTop: 12 }]}>Loading...</Text>
+            </View>
+          </View>
+        </ImageBackground>
       </SafeAreaView>
     );
   }
@@ -1832,9 +4047,12 @@ export default function App() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="light-content" />
-      <View style={styles.appShell}>
-        {isDesktop && (
-          <View style={styles.sidebar}>
+      <ImageBackground source={BACKGROUND_IMAGE} style={styles.background} resizeMode="cover">
+        <View style={styles.backgroundOverlay} />
+        <View style={styles.backgroundContent}>
+          <View style={styles.appShell}>
+            {isDesktop && (
+              <View style={styles.sidebar}>
             <View style={styles.sidebarBrand}>
               <View style={styles.logoImageWrap}>
                 <Image source={APP_LOGO} style={styles.logoImage} resizeMode="contain" />
@@ -1845,7 +4063,11 @@ export default function App() {
               </View>
             </View>
 
-              <View style={styles.sidebarSections}>
+              <ScrollView
+                style={styles.sidebarSections}
+                contentContainerStyle={styles.sidebarSectionsContent}
+                showsVerticalScrollIndicator={false}
+              >
                 {SIDEBAR_SECTIONS.map((section) => (
                   <View key={section.title} style={styles.navSection}>
                     <Text style={styles.navSectionTitle}>{section.title}</Text>
@@ -1868,7 +4090,7 @@ export default function App() {
                     })}
                   </View>
                 ))}
-              </View>
+              </ScrollView>
 
             <View style={styles.sidebarFooter}>
               <View style={styles.levelCard}>
@@ -1893,7 +4115,7 @@ export default function App() {
           </View>
         )}
 
-        <View style={styles.mainPane}>
+            <View style={styles.mainPane}>
           <View style={styles.topbar}>
             <Text style={styles.topbarTitle}>{activeNavItem.label}</Text>
             <View style={styles.topbarRight}>
@@ -1955,7 +4177,11 @@ export default function App() {
                   </View>
                 </View>
 
-                <View style={styles.sidebarSections}>
+                <ScrollView
+                  style={styles.sidebarSections}
+                  contentContainerStyle={styles.sidebarSectionsContent}
+                  showsVerticalScrollIndicator={false}
+                >
                   {SIDEBAR_SECTIONS.map((section) => (
                     <View key={section.title} style={styles.navSection}>
                       <Text style={styles.navSectionTitle}>{section.title}</Text>
@@ -1978,7 +4204,7 @@ export default function App() {
                       })}
                     </View>
                   ))}
-                </View>
+                </ScrollView>
 
                 <View style={styles.sidebarFooter}>
                   <View style={styles.levelCard}>
@@ -2229,52 +4455,11 @@ export default function App() {
             </View>
 
             {isRoadmapNav ? (
-            <View style={[styles.lowerGrid, isTablet && styles.lowerGridDesktop]}>
-              <View style={styles.panelCard}>
-                <Text style={styles.panelTitle}>Saved Roadmaps</Text>
-                <View style={styles.buttonRow}>
-                  <ActionButton
-                    title={Platform.OS === "web" ? "Download Backup" : "Share Backup"}
-                    onPress={exportBackup}
-                    primary
-                  />
-                </View>
-                {!savedRoadmaps.length ? (
-                  <Text style={styles.muted}>No saved roadmap yet. Generate one to keep it here.</Text>
-                ) : (
-                  savedRoadmaps.map((item) => {
-                    const total = item.milestones.reduce((sum, milestone) => sum + milestone.tasks.length, 0);
-                    const done = item.milestones.reduce((sum, milestone) => {
-                      const progress = item.progress[milestone.id] || [];
-                      return sum + progress.filter(Boolean).length;
-                    }, 0);
-                    const percent = total ? Math.round((done / total) * 100) : 0;
-
-                    return (
-                      <View key={item.id} style={styles.savedCard}>
-                        <View style={styles.savedHeader}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={styles.savedTitle}>{item.title}</Text>
-                            <Text style={styles.savedMeta}>{item.targetRole} | {item.focusArea}</Text>
-                          </View>
-                          <View style={styles.percentPill}>
-                            <Text style={styles.percentPillText}>{percent}%</Text>
-                          </View>
-                        </View>
-                        <View style={styles.inlineActions}>
-                          <MiniButton title="Open" onPress={() => openSavedRoadmap(item.id)} />
-                          <MiniButton title="Delete" onPress={() => deleteSavedRoadmap(item.id)} danger />
-                        </View>
-                      </View>
-                    );
-                  })
-                )}
-              </View>
-
+            <View style={[styles.lowerGrid, styles.roadmapLowerGrid]}>
               {!currentRoadmap ? (
-                <View style={styles.panelCard}>
+                <View style={[styles.panelCard, styles.panelCardStack]}>
                   <Text style={styles.panelTitle}>Roadmap Preview</Text>
-                  <View style={styles.emptyState}>
+                  <View style={[styles.emptyState, { marginTop: 12 }]}>
                     <Text style={styles.emptyTitle}>Your roadmap will appear here.</Text>
                     <Text style={styles.muted}>
                       Generate a plan to see milestones, projects, resources, progress tracking, and exports.
@@ -2282,7 +4467,7 @@ export default function App() {
                   </View>
                 </View>
               ) : (
-                <View style={styles.panelCard}>
+                <View style={[styles.panelCard, styles.panelCardStack]}>
                   <View style={styles.sectionRow}>
                     <Text style={styles.panelTitle}>Current Roadmap</Text>
                     <Text style={styles.percentText}>{completion.percent}% complete</Text>
@@ -2314,6 +4499,75 @@ export default function App() {
                     <ActionButton title="Share JSON" onPress={() => exportRoadmap("json")} />
                     <ActionButton title="Share Markdown" onPress={() => exportRoadmap("md")} />
                     <ActionButton title="Reset Progress" onPress={resetProgress} danger />
+                  </View>
+
+                  <View style={styles.visualRoadmapCard}>
+                    <View style={styles.sectionRow}>
+                      <Text style={styles.deliverableLabel}>Visual Roadmap</Text>
+                      <Text style={styles.percentText}>Start to Finish</Text>
+                    </View>
+                    <Text style={styles.muted}>
+                      Follow this flow in order. Left side tells what to do, right side tells what proves the milestone is complete.
+                    </Text>
+
+                    <View style={styles.visualRoadmapFlow}>
+                      <View style={styles.visualEndpoint}>
+                        <Text style={styles.visualEndpointText}>START</Text>
+                      </View>
+
+                      {currentRoadmap.milestones.map((milestone, milestoneIndex) => {
+                        const done = (currentRoadmap.progress[milestone.id] || []).filter(Boolean).length;
+                        const total = milestone.tasks.length;
+                        const keyTasks = (milestone.tasks || []).slice(0, 3);
+                        const evidence = [milestone.objective, milestone.deliverable].filter(Boolean);
+
+                        return (
+                          <View key={`visual-${milestone.id}`} style={styles.visualStep}>
+                            <View style={styles.visualConnector} />
+                            <View style={styles.visualStageCard}>
+                              <Text style={styles.visualStageMeta}>
+                                Stage {milestoneIndex + 1} | {milestone.phase} | {milestone.duration}
+                              </Text>
+                              <Text style={styles.visualStageTitle}>{milestone.title}</Text>
+                              <Text style={styles.visualStageProgress}>{done}/{total} tasks done</Text>
+                            </View>
+
+                            <View style={[styles.visualBranchGrid, !isTablet && styles.visualBranchGridMobile]}>
+                              <View style={styles.visualBranchColumn}>
+                                <Text style={styles.visualBranchLabel}>What To Do</Text>
+                                {keyTasks.length ? (
+                                  keyTasks.map((task, idx) => (
+                                    <View key={`${milestone.id}-visual-task-${idx}`} style={styles.visualItemCard}>
+                                      <Text style={styles.visualItemIndex}>{idx + 1}</Text>
+                                      <Text style={styles.visualItemText}>{task}</Text>
+                                    </View>
+                                  ))
+                                ) : (
+                                  <View style={styles.visualItemCard}>
+                                    <Text style={styles.visualItemText}>Add tasks to make this stage actionable.</Text>
+                                  </View>
+                                )}
+                              </View>
+
+                              <View style={styles.visualBranchColumn}>
+                                <Text style={styles.visualBranchLabel}>Proof You Finished</Text>
+                                {(evidence.length ? evidence : ["Define a measurable output for this stage."]).map((item, idx) => (
+                                  <View key={`${milestone.id}-visual-proof-${idx}`} style={styles.visualItemCard}>
+                                    <Text style={styles.visualProofTag}>{idx === 0 ? "Goal" : "Deliverable"}</Text>
+                                    <Text style={styles.visualItemText}>{String(item)}</Text>
+                                  </View>
+                                ))}
+                              </View>
+                            </View>
+                          </View>
+                        );
+                      })}
+
+                      <View style={styles.visualConnector} />
+                      <View style={[styles.visualEndpoint, styles.visualEndpointFinish]}>
+                        <Text style={styles.visualEndpointText}>FINISH</Text>
+                      </View>
+                    </View>
                   </View>
 
                   {currentRoadmap.milestones.map((milestone, milestoneIndex) => (
@@ -2397,6 +4651,60 @@ export default function App() {
                   </View>
                 </View>
               )}
+
+              <View style={[styles.panelCard, styles.panelCardStack, styles.roadmapStackSpacing]}>
+                <Text style={styles.panelTitle}>Saved Roadmaps</Text>
+                <View style={styles.buttonRow}>
+                  <ActionButton
+                    title={Platform.OS === "web" ? "Download Backup" : "Share Backup"}
+                    onPress={exportBackup}
+                    primary
+                  />
+                </View>
+
+                <View style={styles.savedRoadmapsBox}>
+                  {!savedRoadmaps.length ? (
+                    <Text style={styles.muted}>No saved roadmap yet. Generate one to keep it here.</Text>
+                  ) : (
+                    <ScrollView
+                      style={styles.savedRoadmapsScroll}
+                      contentContainerStyle={styles.savedRoadmapsScrollContent}
+                      showsVerticalScrollIndicator
+                      nestedScrollEnabled
+                    >
+                      {savedRoadmaps.map((item) => {
+                        const total = item.milestones.reduce((sum, milestone) => sum + milestone.tasks.length, 0);
+                        const done = item.milestones.reduce((sum, milestone) => {
+                          const progress = item.progress[milestone.id] || [];
+                          return sum + progress.filter(Boolean).length;
+                        }, 0);
+                        const percent = total ? Math.round((done / total) * 100) : 0;
+
+                        return (
+                          <View key={item.id} style={styles.savedCard}>
+                            <View style={styles.savedHeader}>
+                              <View style={{ flex: 1 }}>
+                                <Text style={styles.savedTitle}>{item.title}</Text>
+                                <Text style={styles.savedMeta}>{item.targetRole} | {item.focusArea}</Text>
+                              </View>
+                              <View style={styles.percentPill}>
+                                <Text style={styles.percentPillText}>{percent}%</Text>
+                              </View>
+                            </View>
+                            <View style={styles.inlineActions}>
+                              <MiniButton
+                                title={currentRoadmap?.id === item.id ? "Active" : "Open"}
+                                onPress={() => openSavedRoadmap(item.id)}
+                              />
+                              <MiniButton title="Delete" onPress={() => deleteSavedRoadmap(item.id)} danger />
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                </View>
+              </View>
             </View>
             ) : (
               <View style={[styles.lowerGrid, isTablet && styles.lowerGridDesktop]}>
@@ -2466,10 +4774,301 @@ export default function App() {
                 </View>
               </View>
             )}
+            {isJobsNav && (
+              <View style={[styles.lowerGrid, isTablet && styles.lowerGridDesktop]}>
+                <View style={styles.panelCard}>
+                  <View style={styles.sectionRow}>
+                    <Text style={styles.panelTitle}>Resume + Job Workspace</Text>
+                    <ActionButton title="Go to Roadmap" onPress={() => handleNavPress("roadmap")} />
+                  </View>
+                  <Text style={styles.muted}>
+                    This section is separate for jobs only. Add resume details, pick location, and manage company contact routes.
+                  </Text>
+
+                  <Field label="Resume Intelligence (paste resume text)">
+                    <TextInput
+                      value={resumeText}
+                      onChangeText={setResumeText}
+                      placeholder="Paste your resume summary, skills, experience, and project bullets..."
+                      placeholderTextColor="#53698d"
+                      style={[styles.input, styles.textarea, styles.resumeTextarea]}
+                      multiline
+                    />
+                    <View style={styles.resumeMetaRow}>
+                      <Text style={styles.muted}>
+                        {resumeText.trim()
+                          ? `${resumeText.trim().split(/\s+/).filter(Boolean).length} words ready for analysis.`
+                          : "Add enough details (skills + experience + projects) for better recommendations."}
+                      </Text>
+                      {!!resumeInsights && <Text style={styles.resumeConfidence}>{resumeInsights.confidence}% fit</Text>}
+                    </View>
+                    {!!resumeSource && <Text style={styles.resumeSourceText}>Source: {resumeSource}</Text>}
+                  </Field>
+
+                  <Field label="Preferred Job Location">
+                    <Text style={styles.muted}>
+                      Choose country and optional state so job suggestions match where you want to work.
+                    </Text>
+                    <View style={styles.locationChipWrap}>
+                      {JOB_COUNTRY_OPTIONS.map((countryOption) => {
+                        const selected = jobCountry === countryOption;
+                        return (
+                          <Pressable
+                            key={`job-country-${countryOption}`}
+                            onPress={() => refreshResumeJobsByLocation({ country: countryOption })}
+                            style={[styles.locationChip, selected && styles.locationChipActive]}
+                          >
+                            <Text style={[styles.locationChipText, selected && styles.locationChipTextActive]}>
+                              {countryOption}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <TextInput
+                      value={jobState}
+                      onChangeText={setJobState}
+                      onEndEditing={() => refreshResumeJobsByLocation({ state: jobState })}
+                      placeholder="Preferred state/city (optional), e.g. Gujarat or California"
+                      placeholderTextColor="#53698d"
+                      style={[styles.input, styles.locationStateInput]}
+                    />
+                    {!!JOB_STATE_SUGGESTIONS[jobCountry]?.length && (
+                      <>
+                        <Text style={styles.locationQuickLabel}>Quick state options</Text>
+                        <View style={styles.locationChipWrap}>
+                          {JOB_STATE_SUGGESTIONS[jobCountry].map((stateOption) => {
+                            const selected = String(jobState || "").toLowerCase() === stateOption.toLowerCase();
+                            return (
+                              <Pressable
+                                key={`job-state-${jobCountry}-${stateOption}`}
+                                onPress={() => refreshResumeJobsByLocation({ state: stateOption })}
+                                style={[styles.locationChipSmall, selected && styles.locationChipSmallActive]}
+                              >
+                                <Text style={[styles.locationChipSmallText, selected && styles.locationChipTextActive]}>
+                                  {stateOption}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      </>
+                    )}
+                    <Pressable
+                      onPress={() => refreshResumeJobsByLocation({ state: jobState })}
+                      disabled={resumeBusy}
+                      style={[styles.locationApplyButton, resumeBusy && styles.locationApplyButtonDisabled]}
+                    >
+                      <Text style={styles.locationApplyButtonText}>
+                        {resumeInsights ? "Update job suggestions with this location" : "Save location preference"}
+                      </Text>
+                    </Pressable>
+                  </Field>
+
+                  <View style={styles.buttonRow}>
+                    <ActionButton
+                      title={loading || resumeBusy ? "Please wait..." : "One Click: Resume -> Roadmap"}
+                      onPress={generateRoadmap}
+                      primary
+                      disabled={loading || resumeBusy || normalizeResumeText(resumeText).length < MIN_RESUME_TEXT_LENGTH}
+                    />
+                    <ActionButton
+                      title={resumeBusyAction === "analyze" ? "Analyzing Resume..." : "Analyze Resume"}
+                      onPress={analyzeResume}
+                      disabled={resumeBusy}
+                    />
+                    <ActionButton
+                      title={resumeBusyAction === "import" ? "Importing..." : "Import Resume Image"}
+                      onPress={importResumeFromFile}
+                      disabled={resumeBusy}
+                    />
+                    <ActionButton
+                      title="Clear Resume"
+                      onPress={clearResumeData}
+                      disabled={resumeBusy || (!resumeText.trim() && !resumeInsights && !resumeJobs.length)}
+                    />
+                  </View>
+                  <Text style={styles.resumeImportHint}>
+                    Supports resume image OCR (PNG/JPG/WebP) in web mode. After upload, review/edit text, then click Analyze Resume.
+                    On Expo Go mobile, paste text directly.
+                  </Text>
+
+                  {resumeBusy && (
+                    <View style={styles.loadingRow}>
+                      <ActivityIndicator color="#63d2ff" />
+                      <Text style={styles.loadingText}>
+                        {resumeBusyAction === "import"
+                          ? "Importing resume image and preparing text..."
+                          : "Analyzing resume and ranking matching jobs..."}
+                      </Text>
+                    </View>
+                  )}
+
+                  {!!resumeInsights && (
+                    <View style={styles.resumeInsightsCard}>
+                      <View style={styles.sectionRow}>
+                        <Text style={styles.panelTitle}>Resume Analysis</Text>
+                        <Text style={styles.percentText}>{resumeInsights.words} words</Text>
+                      </View>
+                      <Text style={styles.muted}>{resumeInsights.summary}</Text>
+
+                      <View style={styles.chipWrap}>
+                        <InfoChip label={`Role: ${resumeInsights.inferredRole}`} />
+                        <InfoChip label={`Focus: ${resumeInsights.inferredFocusArea}`} />
+                        <InfoChip label={`Lang: ${resumeInsights.inferredLanguage}`} />
+                        <InfoChip label={`Level: ${resumeInsights.inferredExperienceLevel}`} />
+                        <InfoChip label={`Exp: ${resumeInsights.yearsExperience || 0} years`} />
+                      </View>
+
+                      {(resumeInsights.email || resumeInsights.phone) && (
+                        <>
+                          <Text style={styles.resumeSectionTitle}>Contact Found</Text>
+                          <View style={styles.resumeList}>
+                            {!!resumeInsights.email && (
+                              <View style={styles.resumeListRow}>
+                                <Text style={styles.resumeListIndex}>@</Text>
+                                <Text style={styles.listText}>{resumeInsights.email}</Text>
+                              </View>
+                            )}
+                            {!!resumeInsights.phone && (
+                              <View style={styles.resumeListRow}>
+                                <Text style={styles.resumeListIndex}>#</Text>
+                                <Text style={styles.listText}>{resumeInsights.phone}</Text>
+                              </View>
+                            )}
+                          </View>
+                        </>
+                      )}
+
+                      <Text style={styles.resumeSectionTitle}>Strengths detected</Text>
+                      <View style={styles.resumeList}>
+                        {(resumeInsights.strengths || []).slice(0, 6).map((item, index) => (
+                          <View key={`resume-strength-${index}`} style={styles.resumeListRow}>
+                            <Text style={styles.resumeListIndex}>{index + 1}</Text>
+                            <Text style={styles.listText}>{item}</Text>
+                          </View>
+                        ))}
+                      </View>
+
+                      {!!resumeInsights.gaps?.length && (
+                        <>
+                          <Text style={styles.resumeSectionTitle}>Top gaps to close</Text>
+                          <View style={styles.resumeList}>
+                            {resumeInsights.gaps.slice(0, 4).map((item, index) => (
+                              <View key={`resume-gap-${index}`} style={styles.resumeListRow}>
+                                <Text style={styles.resumeListIndex}>{index + 1}</Text>
+                                <Text style={styles.listText}>{item}</Text>
+                              </View>
+                            ))}
+                          </View>
+                        </>
+                      )}
+                    </View>
+                  )}
+
+                  {!!resumeJobs.length && (
+                    <View style={styles.resumeJobsWrap}>
+                      <Text style={styles.panelTitle}>Suggested Jobs</Text>
+                      <Text style={styles.muted}>
+                        Ranked by resume signals + roadmap target. Location filter: {preferredJobLocation}.
+                      </Text>
+                      <Text style={styles.resumeContactNote}>
+                        Contact details are organized as application routes. Always verify email/phone from official company pages.
+                      </Text>
+                      <View style={styles.resumeJobsGrid}>
+                        {resumeJobs.map((job) => (
+                          <View key={job.id} style={styles.resumeJobCard}>
+                            <View style={styles.sectionRow}>
+                              <Text style={styles.resumeJobTitle}>{job.title}</Text>
+                              <Text style={styles.resumeJobMatch}>{job.match}% match</Text>
+                            </View>
+                            <Text style={styles.resumeJobLocation}>Location: {job.location || preferredJobLocation}</Text>
+                            <Text style={styles.muted}>{job.why}</Text>
+                            <Text style={styles.resumeGapText}>{job.gap}</Text>
+
+                            <View style={styles.resumeJobLinksRow}>
+                              <Pressable onPress={() => openExternalLink(job.searchUrl)} style={styles.contactPill}>
+                                <Text style={styles.contactPillText}>LinkedIn Search</Text>
+                              </Pressable>
+                              <Pressable onPress={() => openExternalLink(job.indeedUrl)} style={styles.contactPill}>
+                                <Text style={styles.contactPillText}>Indeed Search</Text>
+                              </Pressable>
+                            </View>
+
+                            {!!job.contactPlan?.length && (
+                              <View style={styles.resumeJobSection}>
+                                <Text style={styles.resumeJobSectionTitle}>Organized Contact Plan</Text>
+                                <View style={styles.resumeContactPlanList}>
+                                  {job.contactPlan.slice(0, 3).map((step, stepIndex) => (
+                                    <Text key={`${job.id}-plan-${stepIndex}`} style={styles.resumeContactPlanText}>
+                                      {stepIndex + 1}. {step}
+                                    </Text>
+                                  ))}
+                                </View>
+                              </View>
+                            )}
+
+                            {!!job.companies?.length && (
+                              <View style={styles.resumeJobSection}>
+                                <Text style={styles.resumeJobSectionTitle}>Target Companies & Contact Routes</Text>
+                                <View style={styles.resumeCompanyList}>
+                                  {job.companies.map((company, companyIndex) => (
+                                    <View key={`${job.id}-company-${company.name}-${companyIndex}`} style={styles.resumeCompanyCard}>
+                                      <Text style={styles.resumeCompanyName}>{company.name}</Text>
+                                      <Text style={styles.resumeCompanyMeta}>Email route: {company.emailRoute}</Text>
+                                      <Text style={styles.resumeCompanyMeta}>Phone route: {company.phoneRoute}</Text>
+                                      <View style={styles.resumeCompanyLinksRow}>
+                                        <Pressable
+                                          onPress={() => openExternalLink(company.careersUrl)}
+                                          style={styles.contactPillGhost}
+                                        >
+                                          <Text style={styles.contactPillGhostText}>Careers</Text>
+                                        </Pressable>
+                                        <Pressable
+                                          onPress={() => openExternalLink(company.contactPageUrl)}
+                                          style={styles.contactPillGhost}
+                                        >
+                                          <Text style={styles.contactPillGhostText}>Contact</Text>
+                                        </Pressable>
+                                        <Pressable
+                                          onPress={() => openExternalLink(company.linkedinSearchUrl)}
+                                          style={styles.contactPillGhost}
+                                        >
+                                          <Text style={styles.contactPillGhostText}>LinkedIn</Text>
+                                        </Pressable>
+                                      </View>
+                                    </View>
+                                  ))}
+                                </View>
+                              </View>
+                            )}
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  )}
+
+                  {!!error && (
+                    <View style={styles.errorBox}>
+                      <Text style={styles.errorText}>{error}</Text>
+                    </View>
+                  )}
+
+                  {loading && (
+                    <View style={styles.loadingRow}>
+                      <ActivityIndicator color="#63d2ff" />
+                      <Text style={styles.loadingText}>Generating roadmap...</Text>
+                    </View>
+                  )}
+                </View>
+              </View>
+            )}
             {activeNav === "learningPath" && (
               <View style={[styles.lowerGrid, isTablet && styles.lowerGridDesktop]}>
                 <View style={styles.panelCard}>
-                  <Text style={styles.panelTitle}>Milestones</Text>
+                  <View style={styles.sectionRow}>
+                    <Text style={styles.panelTitle}>Milestones</Text>
+                  </View>
                   {!currentRoadmap ? (
                     <View style={styles.emptyState}>
                       <Text style={styles.emptyTitle}>Generate a roadmap first.</Text>
@@ -2526,19 +5125,34 @@ export default function App() {
                           </View>
 
                           <View style={{ marginTop: 12 }} />
+                          <Text style={styles.learnGuideTitle}>Theory Notes</Text>
+                          <View style={{ marginTop: 10, gap: 8 }}>
+                            {getTheoryNotesForMilestone(milestone, currentRoadmap?.profile || profile).map((note, noteIndex) => (
+                              <View key={`${milestone.id}-theory-${noteIndex}`} style={styles.listCard}>
+                                <Text style={styles.listIndex}>{noteIndex + 1}</Text>
+                                <Text style={styles.listText}>{note}</Text>
+                              </View>
+                            ))}
+                          </View>
+
+                          <View style={{ marginTop: 12 }} />
                           <Text style={styles.learnGuideTitle}>Best Videos</Text>
-                          {(videoRecommendations || []).slice(0, 2).map((rec, recIndex) => (
-                            <Pressable
-                              key={`${milestone.id}-rec-${recIndex}`}
-                              onPress={() => rec.url && openVideoResource(rec.url)}
-                              style={styles.resourceCard}
-                            >
-                              <Text style={styles.kicker}>{rec.type || "video"}</Text>
-                              <Text style={styles.resourceTitle}>{rec.name}</Text>
-                              <Text style={styles.muted}>{rec.reason}</Text>
-                              {!!rec.url && <Text style={styles.linkText}>{rec.url}</Text>}
-                            </Pressable>
-                          ))}
+                          {!videoRecommendations?.length ? (
+                            <Text style={styles.muted}>Select a career role on the Dashboard to see recommended videos.</Text>
+                          ) : (
+                            (videoRecommendations || []).slice(0, 2).map((rec, recIndex) => (
+                              <Pressable
+                                key={`${milestone.id}-rec-${recIndex}`}
+                                onPress={() => rec.url && openVideoResource(rec.url)}
+                                style={styles.resourceCard}
+                              >
+                                <Text style={styles.kicker}>{rec.type || "video"}</Text>
+                                <Text style={styles.resourceTitle}>{rec.name}</Text>
+                                <Text style={styles.muted}>{rec.reason}</Text>
+                                {!!rec.url && <Text style={styles.linkText}>{rec.url}</Text>}
+                              </Pressable>
+                            ))
+                          )}
                           <Text style={styles.compilerFootnote}>
                             If nothing matches perfectly, open Video Resources and search using this milestone title.
                           </Text>
@@ -2583,33 +5197,178 @@ export default function App() {
                 </View>
               </View>
             )}
+            {isDsaLearningNav && (
+              <View style={[styles.lowerGrid, isTablet && styles.lowerGridDesktop]}>
+                <View style={styles.panelCard}>
+                  <View style={styles.sectionRow}>
+                    <Text style={styles.panelTitle}>DSA Interview Roadmap</Text>
+                    <Text style={styles.percentText}>{dsaNeedsSignal ? "Goal aligned" : "Optional skill boost"}</Text>
+                  </View>
+                  <Text style={styles.muted}>
+                    Dedicated DSA section for interview prep. This helps with coding rounds for software/developer roles.
+                  </Text>
+                  <View style={styles.chipWrap}>
+                    <InfoChip label={dsaTrack.roleHeadline} />
+                    <InfoChip label={`Role: ${profile.targetRole || "Not set"}`} />
+                    <InfoChip label={`Level: ${profile.experienceLevel || "Beginner"}`} />
+                    <InfoChip label={`Hours/week: ${profile.hoursPerWeek || "10"}`} />
+                  </View>
+
+                  <View style={styles.buttonRow}>
+                    <ActionButton title="Set DSA as Primary Track" primary onPress={setDsaAsPrimaryTrack} />
+                    <ActionButton title="Open Daily 10 Questions" onPress={() => handleNavPress("dailyQuestion")} />
+                  </View>
+
+                  <View style={styles.deliverableBox}>
+                    <Text style={styles.deliverableLabel}>Pattern Ladder</Text>
+                    <Text style={styles.muted}>
+                      Master these in order. For each pattern: 3 easy + 2 medium + 1 timed problem.
+                    </Text>
+                    <View style={{ marginTop: 10, gap: 8 }}>
+                      {DSA_PATTERN_LADDER.map((topic, index) => (
+                        <View key={`dsa-pattern-${topic}`} style={styles.listCard}>
+                          <Text style={styles.listIndex}>{index + 1}</Text>
+                          <Text style={styles.listText}>{topic}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.panelCard}>
+                  <Text style={styles.panelTitle}>DSA Weekly System</Text>
+                  <View style={{ marginTop: 10, gap: 8 }}>
+                    {DSA_WEEKLY_SYSTEM.map((item, index) => (
+                      <View key={`dsa-weekly-${index}`} style={styles.listCard}>
+                        <Text style={styles.listIndex}>{index + 1}</Text>
+                        <Text style={styles.listText}>{item}</Text>
+                      </View>
+                    ))}
+                  </View>
+
+                  <View style={{ marginTop: 16 }} />
+                  <Text style={styles.panelTitle}>DSA Theory Notes</Text>
+                  <Text style={styles.muted}>
+                    Learn these concepts first, then solve pattern-wise questions to lock in understanding.
+                  </Text>
+                  <View style={styles.dsaTheoryGrid}>
+                    {DSA_THEORY_MODULES.map((item, index) => (
+                      <View key={`dsa-theory-${index}-${item.title}`} style={styles.dsaTheoryCard}>
+                        <Text style={styles.dsaTheoryTitle}>{item.title}</Text>
+                        <Text style={styles.muted}>{item.concept}</Text>
+                        <Text style={styles.dsaTheoryFocus}>Focus: {item.focus}</Text>
+                      </View>
+                    ))}
+                  </View>
+
+                  <View style={{ marginTop: 16 }} />
+                  <Text style={styles.panelTitle}>DSA Resources</Text>
+                  <View style={{ marginTop: 10, gap: 10 }}>
+                    {dsaVideoResources.map((resource, index) => (
+                      <Pressable
+                        key={`dsa-res-${index}-${resource.name}`}
+                        onPress={() => resource.url && openVideoResource(resource.url)}
+                        style={styles.resourceCard}
+                      >
+                        <Text style={styles.kicker}>{resource.type || "YouTube"}</Text>
+                        <Text style={styles.resourceTitle}>{resource.name}</Text>
+                        <Text style={styles.muted}>{resource.reason}</Text>
+                        {!!resource.url && <Text style={styles.linkText}>{resource.url}</Text>}
+                      </Pressable>
+                    ))}
+                  </View>
+
+                  <View style={styles.deliverableBox}>
+                    <Text style={styles.deliverableLabel}>Milestone Projects</Text>
+                    <View style={{ marginTop: 8, gap: 8 }}>
+                      {(dsaTrack.projects || []).map((project, index) => (
+                        <View key={`dsa-proj-${index}`} style={styles.listCard}>
+                          <Text style={styles.listIndex}>{index + 1}</Text>
+                          <Text style={styles.listText}>{project}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </View>
+
+                  <View style={styles.buttonRow}>
+                    <ActionButton title="Open Test Series" onPress={() => handleNavPress("testSeries")} />
+                    <ActionButton title="Open Compiler" primary onPress={() => handleNavPress("codeCompiler")} />
+                  </View>
+                </View>
+              </View>
+            )}
 
             {activeNav === "dailyQuestion" && (
               <View style={styles.panelCard}>
-                <Text style={styles.panelTitle}>{dailyQuestion.title}</Text>
-                <View style={styles.questionCard}>
-                  <Text style={styles.questionPrompt}>{dailyQuestion.prompt}</Text>
+                <View style={styles.sectionRow}>
+                  <Text style={styles.panelTitle}>Daily 10 Questions</Text>
+                  <Text style={styles.percentText}>
+                    {answeredTodayCount}/{dailyQuestions.length} answered
+                  </Text>
                 </View>
-                <Field label="Your Answer">
-                  <TextInput
-                    value={dailyAnswerDraft}
-                    onChangeText={setDailyAnswerDraft}
-                    placeholder="Write your answer here..."
-                    placeholderTextColor="#53698d"
-                    style={[styles.input, styles.textarea, { minHeight: 120 }]}
-                    multiline
-                  />
-                </Field>
+                <Text style={styles.muted}>
+                  Personalized from your career goals and roadmap context.
+                  {profileNeedsDsaTraining(profile) ? " DSA-focused prompts are included for interview prep." : ""}
+                </Text>
                 <View style={styles.buttonRow}>
-                  <ActionButton title="Save Answer" primary onPress={saveDailyAnswer} />
-                  <ActionButton title="New Question" onPress={refreshDailyQuestion} />
+                  <ActionButton title="Refresh 10 Questions" onPress={refreshDailyQuestion} />
                 </View>
-                {!!dailyAnswers?.[todayKey]?.savedAt && (
+                {!!dailyAnswers?.[todayKey]?.updatedAt && (
                   <Text style={styles.muted}>Saved for {todayKey}</Text>
                 )}
-                <View style={styles.deliverableBox}>
-                  <Text style={styles.deliverableLabel}>What a strong answer includes</Text>
-                  <Text style={styles.muted}>{dailyQuestion.answer}</Text>
+                <View style={styles.dailyQuestionList}>
+                  {dailyQuestions.map((question, index) => {
+                    const savedItem = todayDailyEntry.items?.[question.id];
+                    const hasDraft = Object.prototype.hasOwnProperty.call(dailyAnswerDrafts || {}, question.id);
+                    const draftValue = hasDraft
+                      ? String(dailyAnswerDrafts?.[question.id] || "")
+                      : String(savedItem?.answer || "");
+
+                    return (
+                      <View key={`${question.id}-${index}`} style={styles.dailyQuestionItem}>
+                        <Text style={styles.kicker}>Question {index + 1}</Text>
+                        <Text style={styles.milestoneTitle}>{question.title}</Text>
+                        <View style={styles.questionCard}>
+                          <Text style={styles.questionPrompt}>{question.prompt}</Text>
+                        </View>
+                        <Field label="Your Answer">
+                          <TextInput
+                            value={draftValue}
+                            onChangeText={(value) =>
+                              setDailyAnswerDrafts((current) => ({
+                                ...(current || {}),
+                                [question.id]: value,
+                              }))
+                            }
+                            placeholder="Write your answer here..."
+                            placeholderTextColor="#53698d"
+                            style={[styles.input, styles.textarea, { minHeight: 100 }]}
+                            multiline
+                          />
+                        </Field>
+                        <View style={styles.buttonRow}>
+                          <ActionButton title="Save Answer" primary onPress={() => saveDailyAnswer(question)} />
+                        </View>
+                        {typeof savedItem?.isCorrect === "boolean" && (
+                          <View
+                            style={[
+                              styles.dailyFeedbackBox,
+                              savedItem.isCorrect ? styles.dailyFeedbackBoxCorrect : styles.dailyFeedbackBoxWrong,
+                            ]}
+                          >
+                            <Text style={styles.dailyFeedbackTitle}>
+                              {savedItem.isCorrect ? "Your answer is correct." : "Your answer is wrong."}
+                            </Text>
+                            {!savedItem.isCorrect && Array.isArray(savedItem?.missingLabels) && (
+                              <Text style={styles.muted}>{savedItem.missingLabels[0] || "Review the checklist and try again."}</Text>
+                            )}
+                            <Text style={styles.dailyFeedbackLabel}>What a strong answer includes</Text>
+                            <Text style={styles.muted}>{question.answer}</Text>
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
                 </View>
               </View>
             )}
@@ -2673,6 +5432,26 @@ export default function App() {
                       </View>
                     )}
 
+                    {testPhase === "finished" && (
+                      <View style={styles.testTipsBox}>
+                        <Text style={styles.deliverableLabel}>Tips</Text>
+                        {testReview.wrong.length || testReview.missed.length ? (
+                          <Text style={styles.muted}>
+                            Focus on these topics next: {testReview.topics.join(", ")}. Open the explanations below, rewrite each in your own words,
+                            then retake the set tomorrow.
+                          </Text>
+                        ) : (
+                          <Text style={styles.muted}>
+                            Perfect run. Increase difficulty or generate a new set and try to explain each answer out loud.
+                          </Text>
+                        )}
+                        <Text style={styles.deliverableLabel}>How to solve</Text>
+                        <Text style={styles.muted}>
+                          1) Restate the question in 1 sentence.{"\n"}2) Eliminate 2 options fast.{"\n"}3) Pick the best remaining option and say why.{"\n"}4) Check the explanation and note the gap.
+                        </Text>
+                      </View>
+                    )}
+
                     {testPhase === "in_progress" ? (
                       <View style={styles.testTimerCard}>
                         <View style={styles.sectionRow}>
@@ -2695,6 +5474,14 @@ export default function App() {
                             onPress={testTimerState === "running" ? pauseTestTimer : startTestTimer}
                           />
                           <ActionButton title="Stop" danger onPress={stopTestTimer} />
+                        </View>
+                        <View style={styles.buttonRow}>
+                          <ActionButton
+                            title="Finish Test"
+                            primary
+                            onPress={finishTestAttempt}
+                            disabled={testAnsweredCount === 0}
+                          />
                         </View>
                       </View>
                     ) : (
@@ -2764,8 +5551,8 @@ export default function App() {
             )}
 
             {activeNav === "progressCharts" && (
-              <View style={[styles.lowerGrid, isTablet && styles.lowerGridDesktop]}>
-                <View style={styles.panelCard}>
+              <View style={[styles.lowerGrid, styles.progressLowerGrid]}>
+                <View style={[styles.panelCard, styles.panelCardStack]}>
                   <Text style={styles.panelTitle}>Overview</Text>
                   <View style={styles.statsRow}>
                     <StatCard label="Completed Tasks" value={String(completion.done)} />
@@ -2775,7 +5562,7 @@ export default function App() {
                   </View>
                 </View>
 
-                <View style={styles.panelCard}>
+                <View style={[styles.panelCard, styles.panelCardStack]}>
                   <Text style={styles.panelTitle}>XP Trend (14 days)</Text>
                   <Text style={styles.muted}>A quick view of your XP earned per day (tasks x 120).</Text>
                   <View style={styles.chartRow}>
@@ -2796,7 +5583,7 @@ export default function App() {
                   </View>
                 </View>
 
-                <View style={styles.panelCard}>
+                <View style={[styles.panelCard, styles.panelCardStack]}>
                   <Text style={styles.panelTitle}>Completion Breakdown</Text>
                   <Text style={styles.muted}>Completed vs remaining tasks across your roadmap.</Text>
                   <View style={styles.pieRow}>
@@ -2819,7 +5606,7 @@ export default function App() {
                     </View>
                   </View>
                 </View>
-                <View style={styles.panelCard}>
+                <View style={[styles.panelCard, styles.panelCardStack]}>
                   <Text style={styles.panelTitle}>14-Day Activity</Text>
                   <Text style={styles.muted}>Bars = tasks completed per day. Dots = login + daily answer.</Text>
                   <View style={styles.chartRow}>
@@ -2852,7 +5639,7 @@ export default function App() {
                     </View>
                   </View>
                 </View>
-                <View style={styles.panelCard}>
+                <View style={[styles.panelCard, styles.panelCardStack]}>
                   <Text style={styles.panelTitle}>Milestone Progress</Text>
                   {!milestoneProgressData.length ? (
                     <View style={styles.emptyState}>
@@ -2919,21 +5706,64 @@ export default function App() {
             {activeNav === "videoResources" && (
               <View style={styles.panelCard}>
                 <Text style={styles.panelTitle}>Resource Library</Text>
-                <Text style={styles.muted}>Recommended YouTube videos for your current track</Text>
-                <View style={{ marginTop: 10, gap: 10 }}>
-                  {videoRecommendations.map((resource, index) => (
-                    <Pressable
-                      key={`rec-${resource.name}-${index}`}
-                      onPress={() => resource.url && openVideoResource(resource.url)}
-                      style={styles.resourceCard}
-                    >
-                      <Text style={styles.kicker}>{resource.type || "video"}</Text>
-                      <Text style={styles.resourceTitle}>{resource.name}</Text>
-                      <Text style={styles.muted}>{resource.reason}</Text>
-                      {!!resource.url && <Text style={styles.linkText}>{resource.url}</Text>}
-                    </Pressable>
-                  ))}
-                </View>
+                <Text style={styles.muted}>
+                  {!activeVideoRole
+                    ? "Select a roadmap or career role first to get the right videos."
+                    : `Recommended YouTube videos for ${activeVideoRole}`}
+                </Text>
+
+                {!!savedRoadmaps.length && (
+                  <View style={{ marginTop: 12, gap: 8 }}>
+                    <Text style={styles.kicker}>Roadmap Selection</Text>
+                    <View style={styles.roleGrid}>
+                      {savedRoadmaps.map((item) => {
+                        const isActiveRoadmap = currentRoadmap?.id === item.id;
+                        return (
+                          <Pressable
+                            key={`video-roadmap-${item.id}`}
+                            onPress={() => selectRoadmapForVideoResources(item.id)}
+                            style={[styles.roleChip, isActiveRoadmap && styles.roleChipActive]}
+                          >
+                            <Text style={[styles.roleChipText, isActiveRoadmap && styles.roleChipTextActive]}>
+                              {truncateText(item.title || item.targetRole || "Roadmap", 34)}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    {!!currentRoadmap?.title && <Text style={styles.muted}>Showing resources for: {currentRoadmap.title}</Text>}
+                  </View>
+                )}
+
+                {!activeVideoRole ? (
+                  <View style={[styles.emptyState, { marginTop: 12 }]}>
+                    <Text style={styles.emptyTitle}>Select a roadmap first.</Text>
+                    <Text style={styles.muted}>Go to Dashboard â†’ pick your target role â†’ come back here.</Text>
+                    <View style={styles.buttonRow}>
+                      <ActionButton title="Go to Dashboard" primary onPress={() => handleNavPress("dashboard")} />
+                    </View>
+                  </View>
+                ) : !videoRecommendations.length ? (
+                  <View style={[styles.emptyState, { marginTop: 12 }]}>
+                    <Text style={styles.emptyTitle}>No video matches yet.</Text>
+                    <Text style={styles.muted}>Update your roadmap profile and regenerate to unlock precise matches.</Text>
+                  </View>
+                ) : (
+                  <View style={{ marginTop: 10, gap: 10 }}>
+                    {videoRecommendations.map((resource, index) => (
+                      <Pressable
+                        key={`rec-${resource.name}-${index}`}
+                        onPress={() => resource.url && openVideoResource(resource.url)}
+                        style={styles.resourceCard}
+                      >
+                        <Text style={styles.kicker}>{resource.type || "video"}</Text>
+                        <Text style={styles.resourceTitle}>{resource.name}</Text>
+                        <Text style={styles.muted}>{resource.reason}</Text>
+                        {!!resource.url && <Text style={styles.linkText}>{resource.url}</Text>}
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
 
                 <View style={{ marginTop: 16 }} />
                 {!currentRoadmap?.resources?.length ? (
@@ -2985,7 +5815,7 @@ export default function App() {
                         primary
                         disabled={compilerRunning}
                       />
-                      <ActionButton title="Clear" onPress={() => setCompilerOutput("")} />
+                      <ActionButton title="Clear" onPress={clearCompilerInputAndOutput} />
                     </View>
                   </View>
 
@@ -3158,14 +5988,16 @@ export default function App() {
                   </View>
 
                   <Text style={styles.compilerFootnote}>
-                    Runs via self-hosted Piston. Requires internet + your server running Piston.
+                    Runs via proxy + Piston. Start with: npm run backend (or npm run docker:compiler:up)
                   </Text>
                 </View>
               </View>
             )}
           </ScrollView>
         </View>
-      </View>
+          </View>
+        </View>
+      </ImageBackground>
     </SafeAreaView>
   );
 }
@@ -3194,6 +6026,9 @@ function AuthScreen({ onLogin, onSignup, error }) {
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar barStyle="light-content" />
+      <ImageBackground source={BACKGROUND_IMAGE} style={styles.background} resizeMode="cover">
+        <View style={styles.backgroundOverlay} />
+        <View style={styles.backgroundContent}>
       <ScrollView contentContainerStyle={styles.authContainer} keyboardShouldPersistTaps="handled">
         <View style={styles.authCard}>
           <Image source={APP_LOGO} style={styles.authLogo} resizeMode="contain" />
@@ -3271,6 +6106,8 @@ function AuthScreen({ onLogin, onSignup, error }) {
           </Text>
         </View>
       </ScrollView>
+        </View>
+      </ImageBackground>
     </SafeAreaView>
   );
 }
@@ -3399,10 +6236,13 @@ function StatCard({ label, value }) {
 }
 
 const styles = StyleSheet.create({
-	  safeArea: { flex: 1, backgroundColor: "#050914" },
-	  authContainer: { flexGrow: 1, justifyContent: "center", alignItems: "center", padding: 22 },
-	  authCard: {
-	    width: "100%",
+ 	  safeArea: { flex: 1, backgroundColor: "#050914" },
+    background: { flex: 1 },
+    backgroundOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(4,7,18,0.42)" },
+    backgroundContent: { flex: 1 },
+ 	  authContainer: { flexGrow: 1, justifyContent: "center", alignItems: "center", padding: 22 },
+ 	  authCard: {
+ 	    width: "100%",
 	    maxWidth: 520,
 	    backgroundColor: "#09101f",
 	    borderRadius: 18,
@@ -3436,12 +6276,12 @@ const styles = StyleSheet.create({
 	  authToggleText: { color: "#a9bddf", fontSize: 12, fontWeight: "800" },
 	  authToggleTextActive: { color: "#eaf1ff" },
 	  authFootnote: { color: "#53698d", fontSize: 11, lineHeight: 16 },
-	  appShell: { flex: 1, flexDirection: "row", backgroundColor: "#050914" },
+	  appShell: { flex: 1, flexDirection: "row", backgroundColor: "transparent" },
   sidebar: {
     width: 216,
-    backgroundColor: "#09101f",
+    backgroundColor: "rgba(10,16,32,0.62)",
     borderRightWidth: 1,
-    borderRightColor: "#13203a",
+    borderRightColor: "rgba(105,140,210,0.16)",
     paddingTop: 14,
     paddingHorizontal: 10,
     paddingBottom: 14,
@@ -3517,20 +6357,20 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: 10,
     marginBottom: 3,
-    backgroundColor: "#0b1323",
+    backgroundColor: "rgba(11,19,35,0.65)",
     borderWidth: 1,
-    borderColor: "#101c33",
+    borderColor: "rgba(105,140,210,0.14)",
   },
   navItemPressed: { opacity: 0.85 },
   navItemActive: {
-    backgroundColor: "#122240",
+    backgroundColor: "rgba(99,210,255,0.10)",
     borderWidth: 1,
-    borderColor: "#1a3770",
+    borderColor: "rgba(99,210,255,0.40)",
   },
-  navIcon: { color: "#4d5e81", width: 18, textAlign: "center", fontSize: 12 },
+  navIcon: { color: "#8ba0c6", width: 18, textAlign: "center", fontSize: 12 },
   navIconActive: { color: "#58a2ff" },
-  navLabel: { color: "#617298", fontSize: 13, fontWeight: "600" },
-  navLabelActive: { color: "#61a8ff" },
+  navLabel: { color: "#b3c5e3", fontSize: 13, fontWeight: "700" },
+  navLabelActive: { color: "#eaf7ff" },
   sidebarFooter: {
     borderTopWidth: 1,
     borderTopColor: "#12203a",
@@ -3576,14 +6416,19 @@ const styles = StyleSheet.create({
   topbar: {
     height: 52,
     borderBottomWidth: 1,
-    borderBottomColor: "#13203a",
-    backgroundColor: "#060d18",
+    borderBottomColor: "rgba(105,140,210,0.16)",
+    backgroundColor: "rgba(10,16,32,0.55)",
     paddingHorizontal: 22,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    shadowColor: "#000000",
+    shadowOpacity: 0.35,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 6,
   },
-  topbarTitle: { color: "#d7e4ff", fontSize: 15, fontWeight: "700" },
+  topbarTitle: { color: "#f5f8ff", fontSize: 15, fontWeight: "900", letterSpacing: -0.2 },
   topbarRight: { flexDirection: "row", alignItems: "center", gap: 10 },
   connectedPill: {
     flexDirection: "row",
@@ -3697,57 +6542,71 @@ const styles = StyleSheet.create({
       paddingBottom: 14,
     },
   screen: { flex: 1 },
-  mainContent: { padding: 22, gap: 18 },
+  mainContent: { padding: 24, gap: 18 },
   mainContentMaximized: { padding: 12, gap: 12 },
-  pageIntro: { gap: 4 },
+  pageIntro: { gap: 6 },
   heroGrid: { gap: 14 },
   heroGridDesktop: { flexDirection: "row" },
   heroMetricCard: {
     flex: 1,
     minWidth: 0,
     padding: 18,
-    borderRadius: 16,
-    backgroundColor: "#0b1325",
+    borderRadius: 18,
+    backgroundColor: "rgba(12,18,34,0.62)",
     borderWidth: 1,
-    borderColor: "#18294d",
+    borderColor: "rgba(105,140,210,0.22)",
     gap: 6,
-  },
-  heroMetricPrimary: {
-    backgroundColor: "#102243",
-    borderColor: "#2857a4",
-  },
-  heroMetricLabel: {
-    color: "#7a92bd",
-    fontSize: 11,
-    textTransform: "uppercase",
-    letterSpacing: 1.1,
-    fontWeight: "700",
-  },
-  heroMetricValue: {
-    color: "#f3f7ff",
-    fontSize: 24,
-    fontWeight: "800",
-  },
-  heroMetricSub: {
-    color: "#8ea4c8",
-    fontSize: 12,
-  },
-  pageTitle: {
-    color: "#f2f5ff",
-    fontSize: 20,
-    fontWeight: "800",
-  },
-  pageSubtitle: { color: "#58719b", fontSize: 13, lineHeight: 20 },
-  dashboardCard: {
-    backgroundColor: "#0a1020",
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#153067",
-    padding: 18,
-    gap: 16,
     shadowColor: "#000000",
     shadowOpacity: 0.35,
     shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 6,
+  },
+  heroMetricPrimary: {
+    backgroundColor: "rgba(99,210,255,0.10)",
+    borderColor: "rgba(99,210,255,0.35)",
+    shadowColor: "#63d2ff",
+    shadowOpacity: 0.18,
+    shadowRadius: 26,
+    shadowOffset: { width: 0, height: 14 },
+    elevation: 8,
+  },
+  heroMetricLabel: {
+    color: "#a9bddf",
+    fontSize: 10,
+    textTransform: "uppercase",
+    letterSpacing: 1.6,
+    fontWeight: "800",
+  },
+  heroMetricValue: {
+    color: "#f5f8ff",
+    fontSize: 26,
+    fontWeight: "900",
+    letterSpacing: -0.4,
+  },
+  heroMetricSub: {
+    color: "#9bb0d6",
+    fontSize: 12,
+  },
+  pageTitle: {
+    color: "#f5f8ff",
+    fontSize: 24,
+    fontWeight: "900",
+    letterSpacing: -0.3,
+  },
+  pageSubtitle: { color: "#95a9cd", fontSize: 13, lineHeight: 21 },
+  dashboardCard: {
+    backgroundColor: "rgba(10,16,32,0.58)",
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: "rgba(105,140,210,0.20)",
+    padding: 18,
+    gap: 16,
+    shadowColor: "#000000",
+    shadowOpacity: 0.42,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 10,
   },
   formGrid: { gap: 14 },
   formGridDesktop: { flexDirection: "row", flexWrap: "wrap" },
@@ -3756,33 +6615,44 @@ const styles = StyleSheet.create({
   panelCard: {
     flex: 1,
     minWidth: 0,
-    backgroundColor: "#0a1020",
-    borderRadius: 16,
+    backgroundColor: "rgba(10,16,32,0.58)",
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: "#13274f",
+    borderColor: "rgba(105,140,210,0.18)",
     padding: 18,
     gap: 14,
+    shadowColor: "#000000",
+    shadowOpacity: 0.40,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 9,
   },
+  panelCardStack: { alignSelf: "stretch", width: "100%", flexGrow: 0, flexShrink: 0, flexBasis: "auto" },
   compilerPanelMaximized: { padding: 14, gap: 12 },
   lowerGrid: { gap: 18 },
   lowerGridDesktop: { flexDirection: "row", alignItems: "flex-start" },
+  roadmapLowerGrid: { flexDirection: "column", alignItems: "stretch" },
+  roadmapStackSpacing: { marginTop: 18 },
   resourcesGridDesktop: { flexDirection: "row", alignItems: "flex-start" },
   innerPanel: { gap: 12, flex: 1 },
+  progressLowerGrid: { flexDirection: "column", alignItems: "stretch" },
+  sidebarSectionsContent: { paddingBottom: 18 },
   focusCard: {
     padding: 16,
     borderRadius: 14,
-    backgroundColor: "#101a30",
+    backgroundColor: "rgba(15,24,44,0.62)",
     borderWidth: 1,
-    borderColor: "#1b3158",
+    borderColor: "rgba(105,140,210,0.18)",
     gap: 8,
   },
   focusTitle: {
-    color: "#f0f5ff",
+    color: "#f5f8ff",
     fontSize: 18,
-    fontWeight: "700",
+    fontWeight: "900",
+    letterSpacing: -0.2,
   },
   focusBody: {
-    color: "#a4b7d5",
+    color: "#b3c5e3",
     lineHeight: 21,
     fontSize: 13,
   },
@@ -3795,9 +6665,9 @@ const styles = StyleSheet.create({
     alignItems: "flex-start",
     padding: 12,
     borderRadius: 14,
-    backgroundColor: "#0f182c",
+    backgroundColor: "rgba(15,24,44,0.60)",
     borderWidth: 1,
-    borderColor: "#18294d",
+    borderColor: "rgba(105,140,210,0.18)",
   },
   pathDot: {
     width: 30,
@@ -3843,19 +6713,19 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
-  sectionTitle: { color: "#edf4ff", fontSize: 18, fontWeight: "700" },
-  panelTitle: { color: "#edf4ff", fontSize: 17, fontWeight: "700" },
-  sectionSubtitle: { color: "#7e92b7", lineHeight: 21, fontSize: 13 },
+  sectionTitle: { color: "#f5f8ff", fontSize: 18, fontWeight: "900", letterSpacing: -0.2 },
+  panelTitle: { color: "#f5f8ff", fontSize: 16, fontWeight: "900", letterSpacing: -0.2 },
+  sectionSubtitle: { color: "#b3c5e3", lineHeight: 21, fontSize: 13 },
   fieldBlock: { gap: 8 },
-  label: { color: "#6d84ae", fontSize: 12, fontWeight: "700" },
+  label: { color: "#a9bddf", fontSize: 12, fontWeight: "800" },
   input: {
     minHeight: 48,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    borderRadius: 10,
-    backgroundColor: "#11192d",
+    borderRadius: 12,
+    backgroundColor: "rgba(17,25,45,0.75)",
     borderWidth: 1,
-    borderColor: "#1a2d57",
+    borderColor: "rgba(105,140,210,0.22)",
     color: "#edf4ff",
   },
   textarea: { minHeight: 96, textAlignVertical: "top" },
@@ -3901,21 +6771,34 @@ const styles = StyleSheet.create({
   button: {
     minHeight: 46,
     paddingHorizontal: 18,
-    borderRadius: 10,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#11192d",
+    backgroundColor: "rgba(17,25,45,0.72)",
     borderWidth: 1,
-    borderColor: "#1a2d57",
+    borderColor: "rgba(105,140,210,0.22)",
+    shadowColor: "#000000",
+    shadowOpacity: 0.28,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 3,
   },
-  buttonPrimary: { backgroundColor: "#5ba2ff", borderColor: "#5ba2ff" },
+  buttonPrimary: {
+    backgroundColor: "#63d2ff",
+    borderColor: "rgba(99,210,255,0.85)",
+    shadowColor: "#63d2ff",
+    shadowOpacity: 0.30,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 5,
+  },
   buttonDanger: {
     backgroundColor: "rgba(255,139,139,0.12)",
     borderColor: "#633042",
   },
   buttonDisabled: { opacity: 0.6 },
-  buttonText: { color: "#edf4ff", fontWeight: "700" },
-  buttonTextPrimary: { color: "#08101c" },
+  buttonText: { color: "#f5f8ff", fontWeight: "800" },
+  buttonTextPrimary: { color: "#06101c", fontWeight: "900" },
   buttonTextDanger: { color: "#ffb3b3" },
   loadingRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   loadingText: { color: "#63d2ff" },
@@ -3931,6 +6814,15 @@ const styles = StyleSheet.create({
   savedHeader: { flexDirection: "row", gap: 12, alignItems: "center" },
   savedTitle: { color: "#edf4ff", fontWeight: "700", fontSize: 15 },
   savedMeta: { color: "#7186ac", marginTop: 2, fontSize: 12 },
+  savedRoadmapsBox: {
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: "#0b1323",
+    borderWidth: 1,
+    borderColor: "#18294d",
+  },
+  savedRoadmapsScroll: { maxHeight: 260 },
+  savedRoadmapsScrollContent: { gap: 12 },
   progressCard: {
     padding: 14,
     borderRadius: 12,
@@ -4084,12 +6976,41 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#1a2d57",
   },
+  testTipsBox: {
+    marginTop: 12,
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: "rgba(255,186,90,0.06)",
+    borderWidth: 1,
+    borderColor: "#3a2a13",
+    gap: 8,
+  },
   legendRow: { flexDirection: "row", alignItems: "center", gap: 14, marginTop: 10 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendDotLogin: { backgroundColor: "#63d2ff" },
   legendDotAnswer: { backgroundColor: "#ffba5a" },
   legendText: { color: "#6f86ae", fontSize: 11, fontWeight: "700" },
+  dsaTheoryGrid: { gap: 10, marginTop: 10 },
+  dsaTheoryCard: {
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#0c1424",
+    borderWidth: 1,
+    borderColor: "#1a2d57",
+    gap: 6,
+  },
+  dsaTheoryTitle: { color: "#eef4ff", fontSize: 13, fontWeight: "800" },
+  dsaTheoryFocus: { color: "#9fc2f0", fontSize: 11, lineHeight: 16, fontWeight: "700" },
+  dailyQuestionList: { gap: 12, marginTop: 6 },
+  dailyQuestionItem: {
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#0b1323",
+    borderWidth: 1,
+    borderColor: "#1a2d57",
+    gap: 10,
+  },
   questionCard: {
     padding: 18,
     borderRadius: 14,
@@ -4387,6 +7308,105 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   progressFill: { height: "100%", backgroundColor: "#5ba2ff" },
+  visualRoadmapCard: {
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: "rgba(9,16,31,0.72)",
+    borderWidth: 1,
+    borderColor: "rgba(105,140,210,0.22)",
+    gap: 10,
+  },
+  visualRoadmapFlow: { gap: 12 },
+  visualEndpoint: {
+    alignSelf: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "#142a4c",
+    borderWidth: 1,
+    borderColor: "#3569b6",
+  },
+  visualEndpointFinish: {
+    backgroundColor: "#113226",
+    borderColor: "#2e9d71",
+  },
+  visualEndpointText: {
+    color: "#edf4ff",
+    fontSize: 11,
+    fontWeight: "900",
+    letterSpacing: 1,
+  },
+  visualStep: { gap: 10 },
+  visualConnector: {
+    alignSelf: "center",
+    width: 2,
+    height: 18,
+    borderRadius: 999,
+    backgroundColor: "#2a4f93",
+  },
+  visualStageCard: {
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "rgba(21,44,84,0.55)",
+    borderWidth: 1,
+    borderColor: "#2a5cab",
+    gap: 5,
+  },
+  visualStageMeta: {
+    color: "#9fc4ff",
+    fontSize: 11,
+    textTransform: "uppercase",
+    letterSpacing: 0.8,
+    fontWeight: "800",
+  },
+  visualStageTitle: { color: "#eef4ff", fontSize: 16, fontWeight: "800" },
+  visualStageProgress: { color: "#8db1e4", fontSize: 12, fontWeight: "700" },
+  visualBranchGrid: { flexDirection: "row", gap: 10 },
+  visualBranchGridMobile: { flexDirection: "column" },
+  visualBranchColumn: { flex: 1, gap: 8 },
+  visualBranchLabel: {
+    color: "#bcd7f7",
+    fontSize: 12,
+    fontWeight: "900",
+    textTransform: "uppercase",
+    letterSpacing: 0.7,
+  },
+  visualItemCard: {
+    flexDirection: "row",
+    gap: 9,
+    alignItems: "flex-start",
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: "#0b1323",
+    borderWidth: 1,
+    borderColor: "#1a2d57",
+  },
+  visualItemIndex: {
+    width: 20,
+    textAlign: "center",
+    color: "#63d2ff",
+    fontWeight: "900",
+    marginTop: 1,
+  },
+  visualItemText: {
+    flex: 1,
+    color: "#dbe8fb",
+    lineHeight: 19,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  visualProofTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "rgba(99,210,255,0.12)",
+    borderWidth: 1,
+    borderColor: "#2b6bb3",
+    color: "#8fd0ff",
+    fontSize: 10,
+    fontWeight: "900",
+    letterSpacing: 0.4,
+  },
   milestoneCard: {
     padding: 14,
     borderRadius: 14,
@@ -4424,6 +7444,11 @@ const styles = StyleSheet.create({
   taskTextDone: { textDecorationLine: "line-through", color: "#6a7e9f" },
   deliverableBox: { padding: 12, borderRadius: 12, backgroundColor: "#0b1323" },
   deliverableLabel: { color: "#bcd7f7", fontWeight: "700", marginBottom: 6 },
+  dailyFeedbackBox: { padding: 12, borderRadius: 12, borderWidth: 1, gap: 8 },
+  dailyFeedbackBoxCorrect: { backgroundColor: "#0d2316", borderColor: "#1d6c3a" },
+  dailyFeedbackBoxWrong: { backgroundColor: "#271214", borderColor: "#7a2c3a" },
+  dailyFeedbackTitle: { color: "#edf4ff", fontWeight: "900" },
+  dailyFeedbackLabel: { color: "#bcd7f7", fontWeight: "800", marginTop: 6 },
   listCard: {
     flexDirection: "row",
     gap: 12,
@@ -4436,6 +7461,205 @@ const styles = StyleSheet.create({
   },
   listIndex: { color: "#63d2ff", fontWeight: "800", width: 18 },
   listText: { flex: 1, color: "#dbe8fb", lineHeight: 20, fontSize: 13 },
+  resumeTextarea: { minHeight: 170 },
+  resumeMetaRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 8,
+  },
+  resumeSourceText: { color: "#7a92bd", fontSize: 11, fontWeight: "700", marginTop: 6 },
+  resumeImportHint: { color: "#6d82a6", fontSize: 11, lineHeight: 16, marginTop: -2 },
+  locationChipWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 10,
+  },
+  locationChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: "#0b1323",
+    borderWidth: 1,
+    borderColor: "#1a2d57",
+  },
+  locationChipActive: {
+    backgroundColor: "#15305d",
+    borderColor: "#4f8de8",
+  },
+  locationChipText: { color: "#bcd7f7", fontSize: 11, fontWeight: "800" },
+  locationChipTextActive: { color: "#eef6ff" },
+  locationStateInput: { marginTop: 10 },
+  locationQuickLabel: {
+    color: "#7a92bd",
+    fontSize: 11,
+    fontWeight: "700",
+    marginTop: 8,
+  },
+  locationChipSmall: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "#091224",
+    borderWidth: 1,
+    borderColor: "#1a2d57",
+  },
+  locationChipSmallActive: {
+    backgroundColor: "#1a355f",
+    borderColor: "#63a0ff",
+  },
+  locationChipSmallText: { color: "#9fc2f0", fontSize: 10, fontWeight: "800" },
+  locationApplyButton: {
+    marginTop: 10,
+    alignSelf: "flex-start",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: "#15305d",
+    borderWidth: 1,
+    borderColor: "#4a86df",
+  },
+  locationApplyButtonDisabled: {
+    opacity: 0.6,
+  },
+  locationApplyButtonText: {
+    color: "#e9f3ff",
+    fontSize: 11,
+    fontWeight: "800",
+  },
+  resumeConfidence: {
+    color: "#63d2ff",
+    fontSize: 12,
+    fontWeight: "800",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "rgba(99,210,255,0.10)",
+    borderWidth: 1,
+    borderColor: "rgba(99,210,255,0.35)",
+  },
+  resumeInsightsCard: {
+    padding: 14,
+    borderRadius: 14,
+    backgroundColor: "rgba(10,20,40,0.62)",
+    borderWidth: 1,
+    borderColor: "rgba(99,210,255,0.25)",
+    gap: 12,
+  },
+  resumeSectionTitle: {
+    color: "#dbe8fb",
+    fontSize: 12,
+    fontWeight: "900",
+    textTransform: "uppercase",
+    letterSpacing: 0.9,
+  },
+  resumeList: { gap: 8 },
+  resumeListRow: {
+    flexDirection: "row",
+    gap: 10,
+    alignItems: "flex-start",
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: "#0b1323",
+    borderWidth: 1,
+    borderColor: "#1a2d57",
+  },
+  resumeListIndex: {
+    width: 18,
+    color: "#63d2ff",
+    textAlign: "center",
+    fontWeight: "900",
+  },
+  resumeJobsWrap: { gap: 10 },
+  resumeContactNote: { color: "#6d82a6", fontSize: 10, lineHeight: 15 },
+  resumeJobsGrid: { gap: 10 },
+  resumeJobCard: {
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: "#11192d",
+    borderWidth: 1,
+    borderColor: "#1a2d57",
+    gap: 8,
+  },
+  resumeJobTitle: { color: "#edf4ff", fontSize: 14, fontWeight: "800", flex: 1, paddingRight: 10 },
+  resumeJobMatch: {
+    color: "#83bbff",
+    fontSize: 11,
+    fontWeight: "800",
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "#13274a",
+    borderWidth: 1,
+    borderColor: "#2d5ea8",
+  },
+  resumeJobLocation: { color: "#9dc5ff", fontSize: 11, fontWeight: "700" },
+  resumeJobLinksRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 2,
+  },
+  contactPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: "#15305d",
+    borderWidth: 1,
+    borderColor: "#4a86df",
+  },
+  contactPillText: {
+    color: "#e9f3ff",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 0.2,
+  },
+  resumeJobSection: {
+    marginTop: 4,
+    gap: 8,
+  },
+  resumeJobSectionTitle: {
+    color: "#bcd7f7",
+    fontSize: 11,
+    fontWeight: "900",
+    textTransform: "uppercase",
+    letterSpacing: 0.8,
+  },
+  resumeContactPlanList: { gap: 4 },
+  resumeContactPlanText: { color: "#dbe8fb", fontSize: 11, lineHeight: 17 },
+  resumeCompanyList: { gap: 8 },
+  resumeCompanyCard: {
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: "#0b1323",
+    borderWidth: 1,
+    borderColor: "#1a2d57",
+    gap: 5,
+  },
+  resumeCompanyName: { color: "#eef4ff", fontSize: 12, fontWeight: "800" },
+  resumeCompanyMeta: { color: "#9fc2f0", fontSize: 10, lineHeight: 15 },
+  resumeCompanyLinksRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: 2,
+  },
+  contactPillGhost: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#2d5ea8",
+    backgroundColor: "#10203d",
+  },
+  contactPillGhostText: {
+    color: "#9dc5ff",
+    fontSize: 10,
+    fontWeight: "800",
+  },
+  resumeGapText: { color: "#ffc58a", fontSize: 12, lineHeight: 18 },
   resourceCard: {
     padding: 14,
     borderRadius: 12,

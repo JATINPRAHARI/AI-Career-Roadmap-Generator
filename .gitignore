@@ -1,2 +1,4 @@
 node_modules
 .expo
+piston/
+backend/node_modules/

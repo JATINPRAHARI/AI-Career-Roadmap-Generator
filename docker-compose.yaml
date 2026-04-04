@@ -1,20 +1,32 @@
-
 services:
   piston:
     image: ghcr.io/engineer-man/piston
     container_name: piston
     restart: always
-    ports:
-      - "2000:2000"
+    expose:
+      - "2000"
     volumes:
       - piston-data:/piston
-      - ./piston/packages:/piston/packages
     tmpfs:
       - /tmp:exec
       - /piston/jobs:exec
     privileged: true
     environment:
       - PISTON_LOG_LEVEL=INFO
+
+  compiler-proxy:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: compiler-proxy
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+      - PISTON_ENDPOINT=http://piston:2000/api/v2/execute
+    depends_on:
+      - piston
 
 volumes:
   piston-data:
